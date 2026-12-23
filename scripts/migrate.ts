@@ -36,6 +36,7 @@ async function main() {
     databaseUrl.includes("localhost") || databaseUrl.includes("127.0.0.1");
   const pool = new Pool({
     connectionString: databaseUrl,
+    max: 1,
     ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
   });
   const migrationsDir = path.resolve(process.cwd(), "db/migrations");

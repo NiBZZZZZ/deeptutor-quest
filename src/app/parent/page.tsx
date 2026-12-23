@@ -157,45 +157,62 @@ export default function ParentDashboardPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [approvingMissionId, setApprovingMissionId] = useState<string | null>(null);
   const [missionMsg, setMissionMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   async function loadDashboard(childId?: string | null) {
-    const query = childId ? `?child_id=${encodeURIComponent(childId)}` : "";
-    const res = await fetch(`/api/parent/summary${query}`);
-    if (res.status === 401 || res.status === 403) {
-      router.replace("/parent/login");
-      return;
-    }
-    if (!res.ok) return;
-    const data = (await res.json()) as SummaryResponse;
-    setSummary(data);
-    if (data.children) setChildren(data.children);
-    const activeId = data.child_id ?? data.children?.[0]?.id ?? null;
-    setSelectedChildId(activeId);
-
-    const profile =
-      data.child_profile ?? data.children?.find((c) => c.id === activeId) ?? null;
-    if (profile) {
-      setEditAvatar(profile.avatar);
-      setEditTheme(profile.theme);
-      setEditAgeBand(profile.age_band ?? "7-8");
-    }
-
-    const capsQuery = activeId ? `?child_id=${encodeURIComponent(activeId)}` : "";
-    const capsRes = await fetch(`/api/parent/caps${capsQuery}`);
-    if (capsRes.ok) {
-      const caps = (await capsRes.json()) as { cap_cents?: number; max_minutes?: number };
-      if (typeof caps.max_minutes === "number") setMaxMinutes(caps.max_minutes);
-      if (typeof caps.cap_cents === "number") {
-        setCapDollarsInput(String(Math.round(caps.cap_cents / 100)));
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const query = childId ? `?child_id=${encodeURIComponent(childId)}` : "";
+      let res = await fetch(`/api/parent/summary${query}`);
+      if (res.status >= 500) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        res = await fetch(`/api/parent/summary${query}`);
       }
-    }
-
-    if (!data.dev_memory_mode) {
-      const devRes = await fetch("/api/parent/devices");
-      if (devRes.ok) {
-        const devData = (await devRes.json()) as { devices?: PairedDeviceRow[] };
-        setDevices(devData.devices ?? []);
+      if (res.status === 401 || res.status === 403) {
+        router.replace("/parent/login");
+        return;
       }
+      if (!res.ok) {
+        setLoadError("Could not load parent dashboard data. Please tap Retry.");
+        return;
+      }
+      const data = (await res.json()) as SummaryResponse;
+      setSummary(data);
+      if (data.children) setChildren(data.children);
+      const activeId = data.child_id ?? data.children?.[0]?.id ?? null;
+      setSelectedChildId(activeId);
+
+      const profile =
+        data.child_profile ?? data.children?.find((c) => c.id === activeId) ?? null;
+      if (profile) {
+        setEditAvatar(profile.avatar);
+        setEditTheme(profile.theme);
+        setEditAgeBand(profile.age_band ?? "7-8");
+      }
+
+      const capsQuery = activeId ? `?child_id=${encodeURIComponent(activeId)}` : "";
+      const capsRes = await fetch(`/api/parent/caps${capsQuery}`);
+      if (capsRes.ok) {
+        const caps = (await capsRes.json()) as { cap_cents?: number; max_minutes?: number };
+        if (typeof caps.max_minutes === "number") setMaxMinutes(caps.max_minutes);
+        if (typeof caps.cap_cents === "number") {
+          setCapDollarsInput(String(Math.round(caps.cap_cents / 100)));
+        }
+      }
+
+      if (!data.dev_memory_mode) {
+        const devRes = await fetch("/api/parent/devices");
+        if (devRes.ok) {
+          const devData = (await devRes.json()) as { devices?: PairedDeviceRow[] };
+          setDevices(devData.devices ?? []);
+        }
+      }
+    } catch {
+      setLoadError("Could not load parent dashboard data. Please tap Retry.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -501,13 +518,30 @@ export default function ParentDashboardPage() {
         </button>
       </nav>
 
+      {loadError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadDashboard(selectedChildId)}
+            className="min-h-11 rounded-lg bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {summary?.alert_80_banner && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
           Monthly API spend has reached 80% of your cap.
         </div>
       )}
 
-      {activeTab === "pulse" ? (
+      {loading && !summary ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm font-medium text-slate-600">
+          Loading parent dashboard...
+        </section>
+      ) : activeTab === "pulse" ? (
         <div className="space-y-6">
           {/* 4 KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -827,6 +861,19 @@ export default function ParentDashboardPage() {
             )}
           </section>
         </div>
+      ) : !summary ? (
+        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 text-center">
+          <p className="text-sm font-medium text-slate-700">
+            Kid profiles, devices, and caps are temporarily unavailable.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadDashboard(selectedChildId)}
+            className="min-h-11 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
+          >
+            Retry
+          </button>
+        </section>
       ) : (
         <div className="space-y-6">
           {/* Edit Selected Kid's Avatar & Story Theme */}

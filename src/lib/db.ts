@@ -1,24 +1,44 @@
 import { Pool, type PoolClient } from "pg";
 import type { SpendBucket } from "./types";
 
-let poolInstance: Pool | null = null;
+const globalForDb = globalThis as typeof globalThis & { __dtPgPool?: Pool };
+
+export function normalizeDatabaseUrl(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    if (
+      url.hostname.endsWith(".pooler.supabase.com") &&
+      (url.port === "5432" || url.port === "")
+    ) {
+      url.port = "6543";
+      return url.toString();
+    }
+  } catch {
+    // Fall back to the original connection string if URL parsing fails.
+  }
+  return connectionString;
+}
 
 export function getPool(): Pool {
-  if (!poolInstance) {
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) {
+  if (!globalForDb.__dtPgPool) {
+    const rawConnectionString = process.env.DATABASE_URL;
+    if (!rawConnectionString) {
       throw new Error("DATABASE_URL is not configured");
     }
+    const connectionString = normalizeDatabaseUrl(rawConnectionString);
     const isLocal =
       connectionString.includes("localhost") ||
       connectionString.includes("127.0.0.1");
-    poolInstance = new Pool({
+    globalForDb.__dtPgPool = new Pool({
       connectionString,
-      max: 10,
+      max: 3,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: true,
       ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
     });
   }
-  return poolInstance;
+  return globalForDb.__dtPgPool;
 }
 
 export function getCurrentMonthUtc(now: Date = new Date()): string {
