@@ -92,6 +92,9 @@ export async function callGeminiRubric(params: {
             has_claim: { type: Type.BOOLEAN },
             reason_supports_claim: { type: Type.BOOLEAN },
             cites_specific_detail: { type: Type.BOOLEAN },
+            addresses_opposing_concern: { type: Type.BOOLEAN, nullable: true },
+            matches_audience: { type: Type.BOOLEAN, nullable: true },
+            names_source_flaw: { type: Type.BOOLEAN, nullable: true },
             coach_hint: { type: Type.STRING, nullable: true },
           },
           required: [

@@ -9,12 +9,24 @@ import { ScaffoldedResponse } from "@/components/track-b/ScaffoldedResponse";
 import { PushToTalkInput } from "@/components/voice/PushToTalkInput";
 import { ReadAloudButton } from "@/components/voice/ReadAloudButton";
 import { BalanceScale } from "@/components/widgets/BalanceScale";
+import {
+  RuleCardsWidget,
+  TruthIslandWidget,
+  VennLogicWidget,
+} from "@/components/widgets/CriticalThinkingWidgets";
 import { FractionRemainderSlots } from "@/components/widgets/FractionRemainderSlots";
 import { LogicDeductionGrid } from "@/components/widgets/LogicDeductionGrid";
 import { NumberLineBarModel } from "@/components/widgets/NumberLineBarModel";
 import { RealWorldWidget } from "@/components/widgets/RealWorldWidget";
 import { RobotGridWidget } from "@/components/widgets/RobotGridWidget";
 import { ScratchpadCanvas } from "@/components/widgets/ScratchpadCanvas";
+import {
+  ConstraintForgeWidget,
+  OddsCompareWidget,
+  PipelineFlowWidget,
+  RookieBotWidget,
+  TaskDagWidget,
+} from "@/components/widgets/SystemsWidgets";
 import { VisualWalkthrough } from "@/components/widgets/VisualWalkthrough";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { THEMES } from "@/curriculum/themes";
@@ -32,13 +44,23 @@ import { getRankForXp } from "@/session/ranks";
 const NODES = skillGraphData as SkillNode[];
 const TOTAL_BOSS_SHIELDS = 3;
 
+const REFLECTION_CHIPS = [
+  "Skipped a step",
+  "Mixed up + / −",
+  "Rushed without checking",
+];
+
 interface ActiveCardResponse {
   track: "A" | "B";
+  card_mode?: string;
   node: SkillNode;
   card_seed: string;
   prompt?: string;
   widget?: WidgetPayload;
   card?: TrackBCard;
+  recommended_mode?: "recharge" | "frontier" | "boss";
+  recommended_reason?: string;
+  boss_shield_index?: 1 | 2 | 3;
 }
 
 interface NodeProgressSummary {
@@ -66,27 +88,56 @@ interface PlacementSummary {
   mastered_nodes: string[];
 }
 
+interface MissionRow {
+  id: string;
+  prompt: string;
+  status: string;
+}
+
+interface SiblingChallengeRow {
+  id: string;
+  node_id: string;
+  card_seed: string;
+  from_display_name?: string;
+  from_avatar?: string;
+}
+
 export default function PlayPage() {
   const [sessionId, setSessionId] = useState<string>("dev-session-1");
   const [mapNodes, setMapNodes] = useState<QuestMapNodeView[]>(() =>
     buildQuestMapView(NODES, new Map()),
   );
+  const [recommendedNodeId, setRecommendedNodeId] = useState<string | null>(null);
+  const [recommendedReason, setRecommendedReason] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"play" | "map">("play");
   const [activeNodeId, setActiveNodeId] = useState<string>(NODES[0].id);
   const [activeCard, setActiveCard] = useState<ActiveCardResponse | null>(null);
+  const [activeMode, setActiveMode] = useState<"solve" | "teach_rookie" | "recharge">("solve");
   const [answer, setAnswer] = useState("");
+  const [confidence, setConfidence] = useState<1 | 2 | 3 | undefined>(undefined);
+  const [reflectionTag, setReflectionTag] = useState<string | undefined>(undefined);
   const [hintCount, setHintCount] = useState<0 | 1 | 2>(0);
+  const [attemptCount, setAttemptCount] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [rubricResult, setRubricResult] = useState<TrackBRubricResult | null>(null);
   const [walkthroughSteps, setWalkthroughSteps] = useState<string[]>([]);
   const [canonicalAnswer, setCanonicalAnswer] = useState<string | undefined>(undefined);
+  const [walkthroughChecked, setWalkthroughChecked] = useState(false);
   const [solved, setSolved] = useState(false);
   const [walkthrough, setWalkthrough] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isBossAttempt, setIsBossAttempt] = useState(false);
+  const [bossTargetNodeId, setBossTargetNodeId] = useState<string | null>(null);
   const [bossShields, setBossShields] = useState<number>(TOTAL_BOSS_SHIELDS);
   const [bossDefeated, setBossDefeated] = useState(false);
   const [bossBlocked, setBossBlocked] = useState(false);
+
+  // Debate Arena state
+  const [steelmanCleared, setSteelmanCleared] = useState(false);
+  const [debateRound, setDebateRound] = useState<1 | 2>(1);
+  const [debateObjection, setDebateObjection] = useState<string | null>(null);
+
+  // Progression & UI feedback
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
   const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
   const [sessionSolvedCount, setSessionSolvedCount] = useState<number>(0);
@@ -109,6 +160,12 @@ export default function PlayPage() {
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
 
+  // Missions & sibling challenges
+  const [missions, setMissions] = useState<MissionRow[]>([]);
+  const [challenges, setChallenges] = useState<SiblingChallengeRow[]>([]);
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [challengeSentMsg, setChallengeSentMsg] = useState<string | null>(null);
+
   // Placement quest state
   const [showPlacement, setShowPlacement] = useState(false);
   const [placementCards, setPlacementCards] = useState<PlacementCard[]>([]);
@@ -120,28 +177,69 @@ export default function PlayPage() {
   const [placementBusy, setPlacementBusy] = useState(false);
   const [placementSummary, setPlacementSummary] = useState<PlacementSummary | null>(null);
 
+  async function loadMissions() {
+    try {
+      const res = await fetch("/api/missions");
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        missions?: MissionRow[];
+        challenges?: SiblingChallengeRow[];
+      };
+      setMissions(data.missions ?? []);
+      setChallenges(data.challenges ?? []);
+    } catch {
+      // Optional social/IRL layer.
+    }
+  }
+
   async function loadCard(
     nodeId: string,
-    bossMode: boolean = false,
-    prevSeed?: string,
-    resetShields: boolean = true,
+    opts?: {
+      bossMode?: boolean;
+      bossShieldIndex?: 1 | 2 | 3;
+      mode?: "solve" | "teach_rookie" | "recharge";
+      prevSeed?: string;
+      cardSeed?: string;
+      challengeId?: string;
+      preserveReflectionTag?: boolean;
+      resetShields?: boolean;
+    },
   ) {
+    const bossMode = opts?.bossMode ?? false;
+    const mode = opts?.mode ?? "solve";
+    const resetShields = opts?.resetShields ?? true;
+
     setActiveNodeId(nodeId);
     setViewMode("play");
     setAnswer("");
+    setConfidence(undefined);
+    if (!opts?.preserveReflectionTag) {
+      setReflectionTag(undefined);
+    }
     setHintCount(0);
+    setAttemptCount(0);
     setFeedback(null);
     setRubricResult(null);
     setWalkthroughSteps([]);
     setCanonicalAnswer(undefined);
+    setWalkthroughChecked(false);
     setSolved(false);
     setWalkthrough(false);
     setBossBlocked(false);
+    setChallengeSentMsg(null);
+    setActiveChallengeId(opts?.challengeId ?? null);
+    setSteelmanCleared(false);
+    setDebateRound(1);
+    setDebateObjection(null);
+    setActiveMode(bossMode ? "solve" : mode);
     setIsBossAttempt(bossMode);
+
     if (bossMode && resetShields) {
+      setBossTargetNodeId(nodeId);
       setBossShields(TOTAL_BOSS_SHIELDS);
       setBossDefeated(false);
     } else if (!bossMode) {
+      setBossTargetNodeId(null);
       setBossDefeated(false);
     }
     setLastXpEarned(0);
@@ -161,22 +259,31 @@ export default function PlayPage() {
     }
 
     const query = new URLSearchParams({ node_id: nodeId });
-    if (prevSeed) query.set("prev_seed", prevSeed);
-    if (bossMode) {
+    if (opts?.cardSeed) query.set("card_seed", opts.cardSeed);
+    if (opts?.prevSeed) query.set("prev_seed", opts.prevSeed);
+    if (mode === "teach_rookie") {
+      query.set("mode", "rookie");
+    } else if (bossMode) {
+      const shieldIdx = opts?.bossShieldIndex ?? (resetShields ? 1 : ((TOTAL_BOSS_SHIELDS - bossShields + 1) as 1 | 2 | 3));
       query.set("boss", "true");
-    } else if (mapEntry && mapEntry.status === "mastered") {
+      query.set("boss_shield", String(Math.min(3, Math.max(1, shieldIdx))));
+    } else if (mapEntry && mapEntry.status === "mastered" && mode !== "recharge") {
       query.set("tier", mapEntry.streak >= 6 ? "3" : "2");
     }
+
     const res = await fetch(`/api/session/next-card?${query.toString()}`);
     if (!res.ok) return;
     const data = (await res.json()) as ActiveCardResponse;
     setActiveCard(data);
+    if (data.card_mode === "teach_rookie") setActiveMode("teach_rookie");
   }
 
   function startSession(childProfile?: ChildProfile | null) {
     setSessionSolvedCount(0);
     setSessionXpCount(0);
     setRankUpBanner(null);
+    void loadMissions();
+
     fetch("/api/session/start", { method: "POST" })
       .then((res) => res.json())
       .then(
@@ -187,6 +294,9 @@ export default function PlayPage() {
           active_seconds?: number;
           max_minutes?: number;
           arc_phase?: "warmup" | "frontier" | "closer" | "wrapped";
+          recommended_node_id?: string;
+          recommended_mode?: "recharge" | "frontier" | "boss";
+          recommended_reason?: string;
         }) => {
           if (data.status === "wrapped") {
             setWrapped(true);
@@ -197,10 +307,21 @@ export default function PlayPage() {
           if (typeof data.active_seconds === "number") setActiveSeconds(data.active_seconds);
           if (typeof data.max_minutes === "number") setMaxMinutes(data.max_minutes);
           if (data.arc_phase) setArcPhase(data.arc_phase);
+          if (data.recommended_node_id) {
+            setRecommendedNodeId(data.recommended_node_id);
+            setRecommendedReason(data.recommended_reason ?? null);
+            void loadCard(data.recommended_node_id, {
+              bossMode: data.recommended_mode === "boss",
+              bossShieldIndex: data.recommended_mode === "boss" ? 1 : undefined,
+              mode: data.recommended_mode === "recharge" ? "recharge" : "solve",
+            });
+          } else {
+            void loadCard(NODES[0].id);
+          }
         },
       )
       .catch(() => {
-        // Ignore offline startup issues.
+        void loadCard(NODES[0].id);
       });
 
     if (childProfile && !childProfile.placement_completed) {
@@ -220,8 +341,6 @@ export default function PlayPage() {
           // Optional diagnostic.
         });
     }
-
-    void loadCard(NODES[0].id, false);
   }
 
   useEffect(() => {
@@ -440,12 +559,17 @@ export default function PlayPage() {
   async function submitAnswer(value: string, mode: InputMode) {
     if (!activeCard || !value.trim() || submitting || solved) return;
     setSubmitting(true);
+    setAttemptCount((c) => c + 1);
     try {
       const prevRankLevel = getRankForXp(
         activeChild?.xp ?? 0,
         activeChild?.theme ?? "anime_guild",
       ).level;
-      const isFinalBossHit = isBossAttempt && bossShields === 1;
+      const currentShieldIndex = isBossAttempt
+        ? (Math.min(3, Math.max(1, TOTAL_BOSS_SHIELDS - bossShields + 1)) as 1 | 2 | 3)
+        : undefined;
+      const isDebateMode = activeCard.track === "B" && activeCard.card?.card_mode === "debate_spar";
+
       const res = await fetch("/api/tutor/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -457,15 +581,27 @@ export default function PlayPage() {
           answer: value,
           input_mode: mode,
           hint_count: hintCount,
-          is_boss_attempt: isFinalBossHit,
+          is_boss_attempt: isBossAttempt,
+          boss_shield_index: currentShieldIndex,
+          boss_target_node_id: bossTargetNodeId ?? undefined,
+          confidence,
+          reflection_tag: reflectionTag,
+          card_mode: activeMode,
+          ...(isDebateMode && steelmanCleared ? { debate_round: debateRound } : {}),
+          ...(isDebateMode && steelmanCleared && debateRound === 2 && debateObjection
+            ? { prior_objection: debateObjection }
+            : {}),
         }),
       });
+      if (reflectionTag) setReflectionTag(undefined);
       const data = (await res.json()) as {
         reply?: string;
         hint_count?: 0 | 1 | 2;
         correct?: boolean;
         walkthrough?: boolean;
         boss_failed?: boolean;
+        steelman_passed?: boolean;
+        debate_objection?: string;
         canonical_answer?: string;
         walkthrough_steps?: string[];
         rubric?: TrackBRubricResult;
@@ -477,7 +613,11 @@ export default function PlayPage() {
         quest_map?: QuestMapNodeView[];
       };
 
-      setFeedback(data.reply ?? "Checked.");
+      if (isDebateMode && data.debate_objection) {
+        setFeedback(null);
+      } else {
+        setFeedback(data.reply ?? "Checked.");
+      }
       setRubricResult(data.rubric ?? null);
       if (data.quest_map) setMapNodes(data.quest_map);
       if (data.node_progress) setNodeProgress(data.node_progress);
@@ -500,16 +640,45 @@ export default function PlayPage() {
         }
       }
 
+      // Debate Arena step transitions
+      if (isDebateMode && data.steelman_passed) {
+        setSteelmanCleared(true);
+        setDebateRound(1);
+        setAnswer("");
+        return;
+      }
+      if (isDebateMode && data.debate_objection) {
+        setDebateObjection(data.debate_objection);
+        setDebateRound(2);
+        setAnswer("");
+        return;
+      }
+
       if (data.correct) {
         setSolved(true);
         setWalkthrough(false);
         setBossBlocked(false);
         setHintCount(0);
         setSessionSolvedCount((c) => c + 1);
+        if (activeChallengeId) {
+          const completedId = activeChallengeId;
+          setActiveChallengeId(null);
+          fetch("/api/missions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "complete_challenge",
+              challenge_id: completedId,
+            }),
+          })
+            .then(() => void loadMissions())
+            .catch(() => {
+              // Ignore transient network errors.
+            });
+        }
         if (isBossAttempt) {
           const nextShields = Math.max(0, bossShields - 1);
           setBossShields(nextShields);
-          // Only celebrate Boss Defeated if server confirms mastery!
           if (nextShields === 0 && data.node_progress?.status === "mastered") {
             setBossDefeated(true);
           } else if (nextShields === 0) {
@@ -523,6 +692,7 @@ export default function PlayPage() {
         setBossShields(TOTAL_BOSS_SHIELDS);
       } else if (data.walkthrough) {
         setWalkthrough(true);
+        setWalkthroughChecked(false);
         setCanonicalAnswer(data.canonical_answer);
         setWalkthroughSteps(data.walkthrough_steps ?? []);
       } else if (data.hint_count !== undefined) {
@@ -533,22 +703,85 @@ export default function PlayPage() {
     }
   }
 
+  async function handleSendChallenge() {
+    if (!activeCard || !activeChild) return;
+    const sibling = children.find((c) => c.id !== activeChild.id);
+    if (!sibling) return;
+    const res = await fetch("/api/missions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "send_challenge",
+        to_child_id: sibling.id,
+        node_id: activeCard.node.id,
+        card_seed: activeCard.card_seed,
+      }),
+    });
+    if (res.ok) {
+      setChallengeSentMsg(`Sent to ${sibling.display_name}!`);
+    }
+  }
+
+  async function handleClaimMission(missionId: string) {
+    const res = await fetch("/api/missions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "claim_mission", mission_id: missionId }),
+    });
+    if (res.ok) void loadMissions();
+  }
+
   const activeMapNode = mapNodes.find((n) => n.id === activeNodeId);
+  const activeWidget = activeCard?.widget;
+  const wKind = activeWidget?.kind;
   const hasDedicatedInput = Boolean(
     activeCard &&
       (activeCard.track === "B" ||
-        activeCard.widget?.kind === "fraction_remainder" ||
-        activeCard.widget?.kind === "logic_grid" ||
-        activeCard.widget?.kind === "robot_grid"),
+        wKind === "fraction_remainder" ||
+        wKind === "logic_grid" ||
+        wKind === "robot_grid" ||
+        wKind === "rule_cards" ||
+        wKind === "truth_island" ||
+        wKind === "venn_logic" ||
+        wKind === "odds_compare" ||
+        wKind === "constraint_forge" ||
+        wKind === "rookie_bot" ||
+        (activeWidget?.kind === "real_world_card" &&
+          (activeWidget.variant === "deal_compare" ||
+            activeWidget.variant === "growth_race" ||
+            activeWidget.variant === "sneaky_chart" ||
+            activeWidget.variant === "feed_sim")) ||
+        (activeWidget?.kind === "pipeline_flow" && Boolean(activeWidget.choices?.length)) ||
+        (activeWidget?.kind === "task_dag" && Boolean(activeWidget.choices?.length))),
   );
   const isTapOnlyWidget = Boolean(
     activeCard &&
-      (activeCard.widget?.kind === "logic_grid" ||
-        activeCard.widget?.kind === "robot_grid" ||
-        (activeCard.track === "B" && activeCard.card?.rung === 1)),
+      (wKind === "logic_grid" ||
+        wKind === "robot_grid" ||
+        wKind === "rule_cards" ||
+        wKind === "truth_island" ||
+        wKind === "venn_logic" ||
+        wKind === "odds_compare" ||
+        wKind === "constraint_forge" ||
+        wKind === "rookie_bot" ||
+        (activeWidget?.kind === "real_world_card" &&
+          (activeWidget.variant === "deal_compare" ||
+            activeWidget.variant === "growth_race" ||
+            activeWidget.variant === "sneaky_chart" ||
+            activeWidget.variant === "feed_sim")) ||
+        (activeWidget?.kind === "pipeline_flow" && Boolean(activeWidget.choices?.length)) ||
+        (activeWidget?.kind === "task_dag" && Boolean(activeWidget.choices?.length)) ||
+        (activeCard.track === "B" &&
+          (activeCard.card?.rung === 1 ||
+            activeCard.card?.card_mode === "stamp_sort" ||
+            activeCard.card?.card_mode === "weasel_xray" ||
+            activeCard.card?.card_mode === "source_check" ||
+            (activeCard.card?.card_mode === "debate_spar" && !steelmanCleared)))),
   );
   const theme = THEMES[activeChild?.theme ?? "anime_guild"] ?? THEMES.anime_guild;
   const rank = getRankForXp(activeChild?.xp ?? 0, activeChild?.theme ?? "anime_guild");
+  const hasSiblings = children.length > 1;
+  const pendingMission = missions.find((m) => m.status === "pending");
 
   if (authState === "loading") {
     return (
@@ -561,9 +794,7 @@ export default function PlayPage() {
   if (authState === "unpaired") {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
-        <h1 className="text-2xl font-bold text-slate-900">
-          This Device Isn&apos;t Ready Yet
-        </h1>
+        <h1 className="text-2xl font-bold text-slate-900">This Device Isn&apos;t Ready Yet</h1>
         <p className="text-sm text-slate-600">
           Ask a parent to sign in and connect this device before starting a quest.
         </p>
@@ -684,7 +915,7 @@ export default function PlayPage() {
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-4">
             <p className="text-xs font-semibold uppercase text-slate-500">XP Earned</p>
-            <p className="mt-1 text-2xl font-bold text-indigo-700">+{sessionXpCount}</p>
+            <p className="mt-1 text-2xl font-bold text-slate-900">+{sessionXpCount}</p>
           </div>
         </div>
         <button
@@ -698,7 +929,6 @@ export default function PlayPage() {
     );
   }
 
-  // Full-focus Placement Quest (no Quest Map or background card competing for attention!)
   if (showPlacement) {
     const currentPlacementCard = placementCards[placementIdx];
     return (
@@ -775,6 +1005,7 @@ export default function PlayPage() {
               {currentPlacementCard.track === "A" &&
                 currentPlacementCard.widget?.kind === "fraction_remainder" && (
                   <FractionRemainderSlots
+                    key={currentPlacementCard.card_seed}
                     widget={currentPlacementCard.widget}
                     onChangeValue={setPlacementCurrentAnswer}
                     onSubmit={() => void handleNextPlacementCard()}
@@ -789,6 +1020,7 @@ export default function PlayPage() {
                   card={currentPlacementCard.card}
                   value={placementCurrentAnswer}
                   onChange={setPlacementCurrentAnswer}
+                  onSubmit={() => void handleNextPlacementCard()}
                 />
               )}
 
@@ -816,9 +1048,7 @@ export default function PlayPage() {
                   onClick={() => void handleNextPlacementCard()}
                   className="min-h-12 rounded-xl bg-indigo-600 px-6 text-base font-bold text-white hover:bg-indigo-700 disabled:bg-slate-400"
                 >
-                  {placementIdx + 1 === placementCards.length
-                    ? "Finish (+20 XP)"
-                    : "Next →"}
+                  {placementIdx + 1 === placementCards.length ? "Finish (+20 XP)" : "Next →"}
                 </button>
               </div>
             </section>
@@ -833,13 +1063,12 @@ export default function PlayPage() {
   const secsLeft = remainingSeconds % 60;
   const countdownText = `${String(minsLeft).padStart(2, "0")}:${String(secsLeft).padStart(2, "0")}`;
   const phaseLabel =
-    arcPhase === "warmup" ? "Warm-up" : arcPhase === "closer" ? "Wrap-up" : "Frontier";
+    arcPhase === "warmup" ? "Warm-up" : arcPhase === "closer" ? "Wrap-up" : "Main Quest";
 
   return (
     <main className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
-      {/* Compact Focus Header */}
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setViewMode(viewMode === "map" ? "play" : "map")}
@@ -847,7 +1076,7 @@ export default function PlayPage() {
           >
             {viewMode === "map" ? "← Back to Quest" : "🗺️ Quest Map"}
           </button>
-          <span className={`rounded-full px-3 py-1 text-xs font-bold ${theme.badgeClass}`}>
+          <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${theme.badgeClass}`}>
             {activeChild?.avatar ?? "🦊"} {rank.title} · {rank.xp} XP
           </span>
         </div>
@@ -874,14 +1103,13 @@ export default function PlayPage() {
         </div>
       </header>
 
-      {/* Subtle Rank-Up Celebration */}
       {rankUpBanner && (
         <div className="flex items-center justify-between rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-900">
           <span>🏆 {rankUpBanner}</span>
           <button
             type="button"
             onClick={() => setRankUpBanner(null)}
-            className="min-h-8 px-2 text-xs font-semibold text-indigo-700 hover:underline"
+            className="min-h-11 px-2 text-xs font-semibold text-indigo-700 hover:underline"
           >
             Dismiss
           </button>
@@ -895,20 +1123,74 @@ export default function PlayPage() {
       )}
 
       {viewMode === "map" ? (
-        <QuestMap
-          nodes={mapNodes}
-          activeNodeId={activeNodeId}
-          onSelectNode={(nodeId) => {
-            const target = mapNodes.find((n) => n.id === nodeId);
-            void loadCard(nodeId, Boolean(target?.bossReady), undefined, true);
-          }}
-        />
+        <div className="space-y-4">
+          {(pendingMission || challenges.length > 0) && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {pendingMission && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase text-emerald-800">Field Mission</p>
+                    <p className="text-sm font-medium text-emerald-950">{pendingMission.prompt}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleClaimMission(pendingMission.id)}
+                    className="min-h-11 shrink-0 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    Did It!
+                  </button>
+                </div>
+              )}
+              {challenges[0] && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase text-amber-800">
+                      {challenges[0].from_avatar ?? "🎯"} Sibling Challenge
+                    </p>
+                    <p className="text-sm font-medium text-amber-950">
+                      Beat {challenges[0].from_display_name ?? "your sibling"}&apos;s card!
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadCard(challenges[0].node_id, {
+                        cardSeed: challenges[0].card_seed,
+                        challengeId: challenges[0].id,
+                      })
+                    }
+                    className="min-h-11 shrink-0 rounded-xl bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700"
+                  >
+                    Accept →
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <QuestMap
+            nodes={mapNodes}
+            activeNodeId={activeNodeId}
+            recommendedNodeId={recommendedNodeId}
+            onSelectNode={(nodeId, mode) => {
+              void loadCard(nodeId, {
+                bossMode: mode === "boss",
+                bossShieldIndex: mode === "boss" ? 1 : undefined,
+                mode: mode === "recharge" ? "recharge" : "solve",
+              });
+            }}
+          />
+        </div>
       ) : (
         activeCard && (
           <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             {isBossAttempt && (
               <GuardianBossBanner
-                nodeTitle={activeCard.node.title}
+                nodeTitle={
+                  (bossTargetNodeId
+                    ? NODES.find((n) => n.id === bossTargetNodeId)?.title
+                    : undefined) ?? activeCard.node.title
+                }
                 shieldsRemaining={bossShields}
                 totalShields={TOTAL_BOSS_SHIELDS}
                 bossTitle={theme.bossTitle}
@@ -921,14 +1203,25 @@ export default function PlayPage() {
                   <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
                     {activeCard.node.title}
                   </p>
-                  {activeMapNode?.status === "mastered" && !isBossAttempt && (
-                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                      Mastered
+                  {activeMode === "teach_rookie" && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                      🤖 Teach Rookie Bot
+                    </span>
+                  )}
+                  {activeMode === "recharge" && (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
+                      ⚡ Shield Recharge
+                    </span>
+                  )}
+                  {activeCard.node.id === recommendedNodeId && recommendedReason && !isBossAttempt && activeMode === "solve" && (
+                    <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                      Today&apos;s Pick
                     </span>
                   )}
                   {nodeProgress &&
                     activeCard.node.id === activeNodeId &&
                     !isBossAttempt &&
+                    activeMode === "solve" &&
                     activeMapNode?.status !== "mastered" && (
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
                         Streak: {Math.min(3, nodeProgress.streak)}/3
@@ -940,7 +1233,7 @@ export default function PlayPage() {
                 </h1>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <ReadAloudButton
                   text={
                     activeCard.track === "A"
@@ -948,16 +1241,28 @@ export default function PlayPage() {
                       : `${activeCard.card?.passage ?? ""} ${activeCard.card?.prompt ?? ""}`
                   }
                 />
+                {!isBossAttempt && activeCard.track === "A" && activeMode !== "teach_rookie" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadCard(activeCard.node.id, {
+                        mode: "teach_rookie",
+                        prevSeed: activeCard.card_seed,
+                      })
+                    }
+                    className="min-h-11 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    🤖 Teach Bot
+                  </button>
+                )}
                 {!isBossAttempt && (
                   <button
                     type="button"
                     onClick={() =>
-                      void loadCard(
-                        activeCard.node.id,
-                        false,
-                        activeCard.card_seed,
-                        false,
-                      )
+                      void loadCard(activeCard.node.id, {
+                        mode: activeMode,
+                        prevSeed: activeCard.card_seed,
+                      })
                     }
                     className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                   >
@@ -967,46 +1272,122 @@ export default function PlayPage() {
               </div>
             </div>
 
-            {activeCard.track === "A" && activeCard.widget?.kind === "number_line_bar" && (
-              <NumberLineBarModel key={activeCard.card_seed} widget={activeCard.widget} />
+            {/* Track A Widgets */}
+            {activeCard.track === "A" && wKind === "number_line_bar" && (
+              <NumberLineBarModel key={activeCard.card_seed} widget={activeCard.widget as Extract<WidgetPayload, { kind: "number_line_bar" }>} />
             )}
-            {activeCard.track === "A" && activeCard.widget?.kind === "logic_grid" && (
+            {activeCard.track === "A" && wKind === "logic_grid" && (
               <LogicDeductionGrid
                 key={activeCard.card_seed}
-                widget={activeCard.widget}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "logic_grid" }>}
                 selectedAnswer={answer}
                 onSelectAnswer={setAnswer}
               />
             )}
-            {activeCard.track === "A" && activeCard.widget?.kind === "fraction_remainder" && (
+            {activeCard.track === "A" && wKind === "fraction_remainder" && (
               <FractionRemainderSlots
                 key={activeCard.card_seed}
-                widget={activeCard.widget}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "fraction_remainder" }>}
                 onChangeValue={setAnswer}
                 onSubmit={() => void submitAnswer(answer, "text")}
               />
             )}
-            {activeCard.track === "A" && activeCard.widget?.kind === "balance_scale" && (
-              <BalanceScale key={activeCard.card_seed} widget={activeCard.widget} />
+            {activeCard.track === "A" && wKind === "balance_scale" && (
+              <BalanceScale key={activeCard.card_seed} widget={activeCard.widget as Extract<WidgetPayload, { kind: "balance_scale" }>} />
             )}
-            {activeCard.track === "A" && activeCard.widget?.kind === "robot_grid" && (
+            {activeCard.track === "A" && wKind === "robot_grid" && (
               <RobotGridWidget
                 key={activeCard.card_seed}
-                widget={activeCard.widget}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "robot_grid" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+                replayMode={solved || walkthrough}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "real_world_card" && (
+              <RealWorldWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "real_world_card" }>}
                 selectedAnswer={answer}
                 onSelectAnswer={setAnswer}
               />
             )}
-            {activeCard.track === "A" && activeCard.widget?.kind === "real_world_card" && (
-              <RealWorldWidget key={activeCard.card_seed} widget={activeCard.widget} />
+            {activeCard.track === "A" && wKind === "rule_cards" && (
+              <RuleCardsWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "rule_cards" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
             )}
+            {activeCard.track === "A" && wKind === "truth_island" && (
+              <TruthIslandWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "truth_island" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "venn_logic" && (
+              <VennLogicWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "venn_logic" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "pipeline_flow" && (
+              <PipelineFlowWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "pipeline_flow" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "odds_compare" && (
+              <OddsCompareWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "odds_compare" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "constraint_forge" && (
+              <ConstraintForgeWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "constraint_forge" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "task_dag" && (
+              <TaskDagWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "task_dag" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "rookie_bot" && (
+              <RookieBotWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "rookie_bot" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+
+            {/* Track B */}
             {activeCard.track === "B" && activeCard.card && (
               <ScaffoldedResponse
-                key={activeCard.card_seed}
+                key={`${activeCard.card_seed}-${steelmanCleared ? "d" : "s"}-${debateRound}`}
                 card={activeCard.card}
                 value={answer}
                 onChange={setAnswer}
                 onSubmit={() => void submitAnswer(answer, "text")}
+                steelmanCleared={steelmanCleared}
+                debateRound={debateRound}
+                debateObjection={debateObjection}
               />
             )}
 
@@ -1018,35 +1399,80 @@ export default function PlayPage() {
                   canonicalAnswer={canonicalAnswer}
                   steps={walkthroughSteps}
                   fallbackReply={feedback ?? undefined}
+                  requireCheck={walkthroughSteps.length > 0 && !walkthroughChecked}
+                  onCheckComplete={() => setWalkthroughChecked(true)}
                 />
+                <div className="flex flex-wrap gap-2">
+                  <span className="self-center text-xs font-semibold text-slate-500">
+                    What tricked you?
+                  </span>
+                  {REFLECTION_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setReflectionTag(chip)}
+                      className={`min-h-11 rounded-full border px-3 text-xs font-semibold ${
+                        reflectionTag === chip
+                          ? "border-indigo-600 bg-indigo-600 text-white"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
                 <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
+                    disabled={walkthroughSteps.length > 0 && !walkthroughChecked}
                     onClick={() =>
-                      void loadCard(
-                        activeCard.node.id,
-                        false,
-                        activeCard.card_seed,
-                        false,
-                      )
+                      void loadCard(activeCard.node.id, {
+                        prevSeed: activeCard.card_seed,
+                        preserveReflectionTag: true,
+                      })
                     }
-                    className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
+                    className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700 disabled:bg-slate-300"
                   >
                     Try a Fresh Problem →
                   </button>
                   {stepDownNodeId && (
                     <button
                       type="button"
-                      onClick={() => void loadCard(stepDownNodeId, false)}
+                      onClick={() => void loadCard(stepDownNodeId)}
                       className="min-h-12 rounded-xl border border-amber-400 bg-white px-5 text-sm font-bold text-amber-900 hover:bg-amber-100"
                     >
-                      Practice prerequisite step first →
+                      Try a warm-up step first →
                     </button>
                   )}
                 </div>
               </div>
             ) : !solved ? (
               <>
+                {/* 1-Tap Confidence Bet */}
+                {!isBossAttempt && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">How sure?</span>
+                    {([
+                      { val: 1, label: "🤔 Guessing" },
+                      { val: 2, label: "🙂 Pretty Sure" },
+                      { val: 3, label: "🎯 Locked In" },
+                    ] as const).map((item) => (
+                      <button
+                        key={item.val}
+                        type="button"
+                        onClick={() => setConfidence(confidence === item.val ? undefined : item.val)}
+                        className={`min-h-11 rounded-full border px-3 text-xs font-semibold transition ${
+                          confidence === item.val
+                            ? "border-indigo-600 bg-indigo-50 text-indigo-900"
+                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-3 sm:flex-row">
                   {!hasDedicatedInput && (
                     <input
@@ -1071,14 +1497,17 @@ export default function PlayPage() {
                   >
                     {submitting ? "Checking..." : "Submit"}
                   </button>
-                  {activeCard.track === "A" && !isBossAttempt && (
+                  {activeCard.track === "A" && !isBossAttempt && activeMode !== "teach_rookie" && (
                     <button
                       type="button"
-                      disabled={submitting || hintCount >= 2}
+                      disabled={submitting || hintCount >= 2 || (attemptCount === 0 && !answer.trim())}
                       onClick={() => void requestHint()}
-                      className="min-h-12 rounded-xl border border-purple-300 bg-purple-50 px-4 text-sm font-bold text-purple-800 hover:bg-purple-100 disabled:opacity-50"
+                      title={attemptCount === 0 && !answer.trim() ? "Try an answer first!" : undefined}
+                      className="min-h-12 rounded-xl border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-800 hover:bg-slate-200 disabled:opacity-50"
                     >
-                      Hint ({2 - hintCount} left)
+                      {attemptCount === 0 && !answer.trim()
+                        ? "Try First for Hint"
+                        : `Hint (${2 - hintCount} left)`}
                     </button>
                   )}
                 </div>
@@ -1135,7 +1564,12 @@ export default function PlayPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        void loadCard(activeCard.node.id, true, activeCard.card_seed, false)
+                        void loadCard(bossTargetNodeId ?? activeCard.node.id, {
+                          bossMode: true,
+                          bossShieldIndex: Math.min(3, TOTAL_BOSS_SHIELDS - bossShields + 1) as 1 | 2 | 3,
+                          prevSeed: activeCard.card_seed,
+                          resetShields: false,
+                        })
                       }
                       className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
                     >
@@ -1145,12 +1579,12 @@ export default function PlayPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        void loadCard(
-                          activeCard.node.id,
-                          Boolean(nodeProgress?.boss_ready) && !bossDefeated,
-                          activeCard.card_seed,
-                          true,
-                        )
+                        void loadCard(activeCard.node.id, {
+                          bossMode: Boolean(nodeProgress?.boss_ready) && !bossDefeated,
+                          bossShieldIndex: 1,
+                          prevSeed: activeCard.card_seed,
+                          resetShields: true,
+                        })
                       }
                       className="min-h-12 rounded-xl bg-emerald-600 px-6 text-base font-bold text-white hover:bg-emerald-700"
                     >
@@ -1159,10 +1593,24 @@ export default function PlayPage() {
                         : "Next Problem →"}
                     </button>
                   )}
+                  {hasSiblings && !isBossAttempt && !challengeSentMsg && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSendChallenge()}
+                      className="min-h-12 rounded-xl border border-amber-300 bg-white px-4 text-sm font-bold text-amber-900 hover:bg-amber-50"
+                    >
+                      Send Challenge to Sibling
+                    </button>
+                  )}
+                  {challengeSentMsg && (
+                    <span className="self-center text-xs font-bold text-emerald-800">
+                      {challengeSentMsg}
+                    </span>
+                  )}
                   {newlyUnlocked.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => void loadCard(newlyUnlocked[0].id, false)}
+                      onClick={() => void loadCard(newlyUnlocked[0].id)}
                       className="min-h-12 rounded-xl border border-indigo-300 bg-white px-5 text-base font-bold text-indigo-700 hover:bg-indigo-50"
                     >
                       Try {newlyUnlocked[0].title}
@@ -1187,7 +1635,9 @@ export default function PlayPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        void loadCard(activeCard.node.id, false, activeCard.card_seed, true)
+                        void loadCard(bossTargetNodeId ?? activeCard.node.id, {
+                          prevSeed: activeCard.card_seed,
+                        })
                       }
                       className="min-h-11 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
                     >
@@ -1197,10 +1647,10 @@ export default function PlayPage() {
                   {stepDownNodeId && (
                     <button
                       type="button"
-                      onClick={() => void loadCard(stepDownNodeId, false)}
+                      onClick={() => void loadCard(stepDownNodeId)}
                       className="min-h-11 rounded-xl bg-amber-100 px-4 text-xs font-bold text-amber-900 hover:bg-amber-200"
                     >
-                      Practice prerequisite step first →
+                      Try a warm-up step first →
                     </button>
                   )}
                 </div>

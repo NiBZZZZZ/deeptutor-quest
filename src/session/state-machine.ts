@@ -6,6 +6,57 @@ export interface NodeProgressState {
   consecutiveFailures: number;
   bossDueAt: Date | null;
   gapFlag: boolean;
+  nextReviewAt?: Date | null;
+  stabilityDays?: number;
+}
+
+export const REVIEW_INTERVALS_DAYS = [1, 3, 7, 14, 30] as const;
+const MS_PER_DAY = 86_400_000;
+
+export function computeNextReviewAt(
+  currentStabilityDays: number | undefined,
+  passed: boolean,
+  now: Date = new Date(),
+): { stabilityDays: number; nextReviewAt: Date } {
+  const current = currentStabilityDays ?? 0;
+  let idx = -1;
+  for (let i = 0; i < REVIEW_INTERVALS_DAYS.length; i += 1) {
+    if (current >= REVIEW_INTERVALS_DAYS[i]) {
+      idx = i;
+    }
+  }
+
+  let nextIdx: number;
+  if (passed) {
+    nextIdx = Math.min(REVIEW_INTERVALS_DAYS.length - 1, idx + 1);
+  } else {
+    nextIdx = Math.max(0, idx - 1);
+  }
+
+  const stabilityDays = REVIEW_INTERVALS_DAYS[nextIdx];
+  return {
+    stabilityDays,
+    nextReviewAt: new Date(now.getTime() + stabilityDays * MS_PER_DAY),
+  };
+}
+
+export function isReviewDue(
+  state: { status: SkillStatus; nextReviewAt?: Date | null },
+  now: Date = new Date(),
+): boolean {
+  return (
+    state.status === "mastered" &&
+    state.nextReviewAt != null &&
+    state.nextReviewAt.getTime() <= now.getTime()
+  );
+}
+
+export function getShieldStrength(stabilityDays?: number): 1 | 2 | 3 | 4 {
+  const days = stabilityDays ?? 1;
+  if (days >= 14) return 4;
+  if (days >= 7) return 3;
+  if (days >= 3) return 2;
+  return 1;
 }
 
 export function computeArcPhase(

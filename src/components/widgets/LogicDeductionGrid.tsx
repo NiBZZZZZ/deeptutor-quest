@@ -91,7 +91,7 @@ export function LogicDeductionGrid({
               key={row}
               type="button"
               onClick={() => onSelectAnswer(row)}
-              className={`min-h-10 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+              className={`min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
                 isSelected
                   ? "border-indigo-600 bg-indigo-600 text-white"
                   : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"

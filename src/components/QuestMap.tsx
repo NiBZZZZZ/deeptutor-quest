@@ -3,7 +3,26 @@
 import { useState } from "react";
 import type { QuestMapNodeView } from "@/session/quest-map";
 
-type DomainFilter = "all" | "math" | "logic" | "reading_rhetoric" | "science_eng";
+type DomainFilter =
+  | "all"
+  | "math"
+  | "logic"
+  | "reading_rhetoric"
+  | "science_eng"
+  | "real_world_ai";
+
+const REAL_WORLD_IDS = new Set([
+  "rw-unit-price-traps",
+  "math-chart-detective",
+  "rw-compound-opportunity",
+  "ai-hallucination-hunter",
+  "ai-feed-scam-radar",
+  "ai-feed-sim",
+  "dm-expected-value",
+  "dm-critical-path",
+  "eng-bottleneck-systems",
+  "eng-constraint-forge",
+]);
 
 const FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [
   { id: "all", label: "All Quests" },
@@ -11,6 +30,7 @@ const FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [
   { id: "logic", label: "Logic" },
   { id: "reading_rhetoric", label: "Reading & Rhetoric" },
   { id: "science_eng", label: "Science & Eng" },
+  { id: "real_world_ai", label: "Real-World & AI" },
 ];
 
 const DOMAIN_BADGE_STYLES: Record<string, string> = {
@@ -24,6 +44,7 @@ const DOMAIN_BADGE_STYLES: Record<string, string> = {
 
 function matchesFilter(node: QuestMapNodeView, filter: DomainFilter): boolean {
   if (filter === "all") return true;
+  if (filter === "real_world_ai") return REAL_WORLD_IDS.has(node.id);
   if (filter === "math") return node.domain_tag === "math";
   if (filter === "logic") return node.domain_tag === "logic";
   if (filter === "reading_rhetoric") {
@@ -35,15 +56,18 @@ function matchesFilter(node: QuestMapNodeView, filter: DomainFilter): boolean {
 export function QuestMap({
   nodes,
   activeNodeId,
+  recommendedNodeId,
   onSelectNode,
 }: {
   nodes: QuestMapNodeView[];
   activeNodeId: string | null;
-  onSelectNode: (nodeId: string) => void;
+  recommendedNodeId?: string | null;
+  onSelectNode: (nodeId: string, mode?: "boss" | "recharge" | "frontier") => void;
 }) {
   const [filter, setFilter] = useState<DomainFilter>("all");
   const visibleNodes = nodes.filter((n) => matchesFilter(n, filter));
   const masteredCount = nodes.filter((n) => n.status === "mastered").length;
+  const rechargeCount = nodes.filter((n) => n.reviewDue).length;
 
   return (
     <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -55,9 +79,14 @@ export function QuestMap({
           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold tabular-nums text-emerald-800">
             {masteredCount} / {nodes.length} Mastered
           </span>
+          {rechargeCount > 0 && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+              ⚡ {rechargeCount} Shield{rechargeCount > 1 ? "s" : ""} Due
+            </span>
+          )}
         </div>
         <span className="text-xs text-slate-500">
-          Solve 3 in a row + Boss Stage to unlock the next area
+          3 in a row + Boss Stage to master · Recharge to grow shields
         </span>
       </div>
 
@@ -85,25 +114,31 @@ export function QuestMap({
         {visibleNodes.map((node) => {
           const locked = node.status === "locked";
           const active = node.id === activeNodeId;
+          const isRecommended = node.id === recommendedNodeId && !locked;
           const badgeClass =
             DOMAIN_BADGE_STYLES[node.domain_tag] ?? "bg-slate-100 text-slate-600";
+          const mode: "boss" | "recharge" | "frontier" = node.bossReady
+            ? "boss"
+            : node.reviewDue
+              ? "recharge"
+              : "frontier";
           return (
             <button
               key={node.id}
               type="button"
               disabled={locked}
-              onClick={() => onSelectNode(node.id)}
+              onClick={() => onSelectNode(node.id, mode)}
               className={`rounded-xl border p-3 text-left transition ${
                 locked
                   ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
-                  : node.bossReady
+                  : node.bossReady || node.reviewDue
                     ? "border-amber-400 bg-amber-50 text-amber-950 hover:border-amber-500"
                     : active
                       ? "border-indigo-500 bg-indigo-50 text-indigo-950"
                       : "border-slate-200 bg-slate-50 text-slate-900 hover:border-indigo-300"
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                     locked ? "bg-slate-200 text-slate-500" : badgeClass
@@ -121,9 +156,19 @@ export function QuestMap({
                     ⚔️ Boss Stage
                   </span>
                 )}
-                {node.status === "mastered" && !node.bossReady && (
+                {node.reviewDue && !node.bossReady && (
+                  <span className="animate-pulse rounded-full bg-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-950">
+                    ⚡ Recharge
+                  </span>
+                )}
+                {node.status === "mastered" && !node.bossReady && !node.reviewDue && (
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                    Mastered
+                    🛡️{node.shieldStrength} Mastered
+                  </span>
+                )}
+                {isRecommended && !node.bossReady && !node.reviewDue && node.status !== "mastered" && (
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                    Today&apos;s Pick
                   </span>
                 )}
                 {!locked &&

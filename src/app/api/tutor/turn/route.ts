@@ -6,12 +6,15 @@ import {
   reserveBucketBudget,
 } from "@/admin/caps";
 import skillGraphData from "@/curriculum/skill-graph.json";
+import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
 import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
 import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
-import { getTrackBCard } from "@/curriculum/track-b-cards";
-import { runSocraticCoach } from "@/eval/coach";
+import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
+import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
+import { runDebateChallenger, runSocraticCoach } from "@/eval/coach";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import { gradeTrackBRubric } from "@/eval/rubric";
 import { getPool } from "@/lib/db";
@@ -23,18 +26,51 @@ import {
 } from "@/lib/dev-store";
 import {
   addChildXp,
+  getChildProfile,
   loadChildProgressMap,
   saveNodeProgress,
 } from "@/lib/progress-db";
 import { buildQuestMapView } from "@/session/quest-map";
 import { XP_ASSISTED, XP_BOSS_DEFEAT, XP_FIRST_TRY } from "@/session/ranks";
-import { applyCardOutcome, computeArcPhase, isBossStageDue } from "@/session/state-machine";
 import {
+  applyCardOutcome,
+  computeArcPhase,
+  computeNextReviewAt,
+  isBossStageDue,
+  isReviewDue,
+  type NodeProgressState,
+} from "@/session/state-machine";
+import {
+  ErrorCodeSchema,
   TutorTurnRequestSchema,
+  type AgeBand,
   type DiagnosticContext,
   type ErrorCode,
+  type GeneratorOutput,
   type SkillNode,
+  type TrackBCard,
+  type TrackBRubricResult,
 } from "@/lib/types";
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseRookieErrorFromSeed(cardSeed: string): ErrorCode | null {
+  const match = cardSeed.match(/:rk-([a-z_]+):/);
+  if (!match || match[1] === "default") return null;
+  const parsed = ErrorCodeSchema.safeParse(match[1]);
+  return parsed.success ? parsed.data : null;
+}
+
+function getRubricErrorCode(result: TrackBRubricResult): ErrorCode | null {
+  if (!result.has_claim) return "missing_claim";
+  if (!result.reason_supports_claim) return "weak_reason";
+  if (!result.cites_specific_detail) return "missing_evidence";
+  if (result.addresses_opposing_concern === false) return "weak_reason";
+  if (result.matches_audience === false) return "weak_reason";
+  if (result.names_source_flaw === false) return "missing_evidence";
+  return null;
+}
 
 const NODES = skillGraphData as SkillNode[];
 const TRACK_A_GENERATORS = {
@@ -42,7 +78,399 @@ const TRACK_A_GENERATORS = {
   ...LOGIC_GENERATORS,
   ...REAL_WORLD_GENERATORS,
   ...ROBOT_GENERATORS,
+  ...FORMAL_LOGIC_GENERATORS,
+  ...SYSTEMS_GENERATORS,
 };
+
+const XP_ROOKIE_TEACH = 20;
+const XP_RECHARGE = 15;
+const XP_MASTERED_REVIEW = 2;
+
+function computeConfidenceBonus(
+  confidence: 1 | 2 | 3 | undefined,
+  isCorrect: boolean,
+  allowHonestRadar: boolean,
+): { bonusXp: number; calibrationNote: string | null } {
+  if (confidence === 3 && isCorrect) {
+    return { bonusXp: 3, calibrationNote: "Locked in!" };
+  }
+  if (confidence === 1 && !isCorrect && allowHonestRadar) {
+    return { bonusXp: 2, calibrationNote: "Honest Radar!" };
+  }
+  return { bonusXp: 0, calibrationNote: null };
+}
+
+function computeBaseXp(params: {
+  isCorrect: boolean;
+  isTeachRookie: boolean;
+  isBossAttempt: boolean;
+  bossShieldIndex?: 1 | 2 | 3;
+  isRecharge: boolean;
+  wasAlreadyMastered: boolean;
+  hintCount: 0 | 1 | 2;
+}): number {
+  if (!params.isCorrect) return 0;
+  if (params.isRecharge) return XP_RECHARGE;
+  if (params.wasAlreadyMastered) return XP_MASTERED_REVIEW;
+  if (params.isTeachRookie) return XP_ROOKIE_TEACH;
+  if (params.isBossAttempt) {
+    return params.bossShieldIndex === 3 || params.bossShieldIndex === undefined
+      ? XP_BOSS_DEFEAT
+      : 0;
+  }
+  return params.hintCount === 0 ? XP_FIRST_TRY : XP_ASSISTED;
+}
+
+function didPassRubric(result: TrackBRubricResult): boolean {
+  return (
+    result.has_claim &&
+    result.reason_supports_claim &&
+    result.cites_specific_detail &&
+    result.addresses_opposing_concern !== false &&
+    result.matches_audience !== false &&
+    result.names_source_flaw !== false
+  );
+}
+
+function parseStampLabels(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map((v) => String(v).trim().toUpperCase());
+      }
+    } catch {
+      // fall through to comma split
+    }
+  }
+  return trimmed
+    .split(/[\n,|]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+}
+
+function matchChoiceIndex(raw: string, options: string[]): number {
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const idx = Number(trimmed);
+    if (idx >= 0 && idx < options.length) return idx;
+  }
+  const lower = trimmed.toLowerCase();
+  return options.findIndex((o) => o.trim().toLowerCase() === lower);
+}
+
+function evaluateTrackBDeterministic(
+  card: TrackBCard,
+  answer: string,
+  isBossAttempt: boolean,
+  debateRound?: 1 | 2,
+): {
+  handled: boolean;
+  correct: boolean;
+  bossFailed: boolean;
+  turnContent: string;
+  errorCode: ErrorCode | null;
+  reply: string;
+  skipOutcome?: boolean;
+  steelmanPassed?: boolean;
+  isSteelmanStep?: boolean;
+} {
+  if (card.card_mode === "stamp_sort" && card.statements?.length) {
+    const submitted = parseStampLabels(answer);
+    const expected = card.statements.map((s) => s.expected.toUpperCase());
+    let matches = 0;
+    const wrongNums: number[] = [];
+    for (let i = 0; i < expected.length; i += 1) {
+      if (submitted[i] === expected[i]) {
+        matches += 1;
+      } else {
+        wrongNums.push(i + 1);
+      }
+    }
+    const correct = submitted.length === expected.length && matches === expected.length;
+    const bossFailed = Boolean(isBossAttempt && !correct);
+    return {
+      handled: true,
+      correct,
+      bossFailed,
+      turnContent: submitted.join(", "),
+      errorCode: correct ? null : "missing_evidence",
+      reply: correct
+        ? card.why_clue
+          ? `All ${expected.length} stamps match! ${card.why_clue}`
+          : `All ${expected.length} statements sorted accurately!`
+        : bossFailed
+          ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+          : `You matched ${matches} of ${expected.length}. Re-check statement ${wrongNums.join(", ")}: ask whether it can be proved right from the text (FACT), deduced (INFERENCE), or felt/judged (OPINION).`,
+    };
+  }
+
+  if (card.card_mode === "weasel_xray" && card.weasel_options?.length) {
+    const idx = matchChoiceIndex(answer, card.weasel_options);
+    const correct = idx === card.correct_weasel_index;
+    const bossFailed = Boolean(isBossAttempt && !correct);
+    return {
+      handled: true,
+      correct,
+      bossFailed,
+      turnContent: idx >= 0 ? card.weasel_options[idx] : answer,
+      errorCode: correct ? null : "weak_reason",
+      reply: correct
+        ? card.why_clue
+          ? `Good catch! ${card.why_clue}`
+          : "You spotted the sneaky weasel phrase!"
+        : bossFailed
+          ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+          : "Look for vague words that sound convincing without giving a real number or source.",
+    };
+  }
+
+  if (card.card_mode === "source_check") {
+    const idx = matchChoiceIndex(answer, card.sentences);
+    const correct = idx === card.correct_sentence_index;
+    const bossFailed = Boolean(isBossAttempt && !correct);
+    return {
+      handled: true,
+      correct,
+      bossFailed,
+      turnContent: idx >= 0 ? card.sentences[idx] : answer,
+      errorCode: correct ? null : "missing_evidence",
+      reply: correct
+        ? card.why_clue
+          ? `Verified against the source log! ${card.why_clue}`
+          : "You caught the unsupported claim against the source log!"
+        : bossFailed
+          ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+          : "Compare each sentence directly to the source log and tap the one the log does not support.",
+    };
+  }
+
+  if (
+    card.card_mode === "debate_spar" &&
+    debateRound === undefined &&
+    card.steelman_choices?.length &&
+    card.correct_steelman_index !== undefined
+  ) {
+    const idx = matchChoiceIndex(answer, card.steelman_choices);
+    const correct = idx === card.correct_steelman_index;
+    const bossFailed = Boolean(isBossAttempt && !correct);
+    return {
+      handled: true,
+      correct,
+      bossFailed,
+      turnContent: idx >= 0 ? card.steelman_choices[idx] : answer,
+      errorCode: correct ? null : "weak_reason",
+      skipOutcome: correct,
+      steelmanPassed: correct,
+      isSteelmanStep: true,
+      reply: correct
+        ? card.why_clue
+          ? `Fair steelman! ${card.why_clue}`
+          : "Strong steelman! Now state your own claim and reason for Round 1."
+        : bossFailed
+          ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+          : "Pick the strongest, fairest version of the other side's argument — not a weak cartoon version.",
+    };
+  }
+
+  if (card.rung === 1 || card.card_mode === "tap_sentence") {
+    const idx = matchChoiceIndex(answer, card.sentences);
+    const correct = idx === card.correct_sentence_index;
+    const bossFailed = Boolean(isBossAttempt && !correct);
+    return {
+      handled: true,
+      correct,
+      bossFailed,
+      turnContent: idx >= 0 ? card.sentences[idx] : answer,
+      errorCode: correct ? null : "missing_evidence",
+      reply: correct
+        ? card.why_clue
+          ? `You found the clue! ${card.why_clue}`
+          : "You found the exact clue sentence!"
+        : bossFailed
+          ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+          : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
+    };
+  }
+
+  return {
+    handled: false,
+    correct: false,
+    bossFailed: false,
+    turnContent: answer,
+    errorCode: null,
+    reply: "",
+  };
+}
+
+function resolveProgressUpdate(params: {
+  node: SkillNode;
+  currentProgress: NodeProgressState;
+  isCorrect: boolean;
+  bossFailed: boolean;
+  isBossAttempt: boolean;
+  bossShieldIndex?: 1 | 2 | 3;
+  isRecharge: boolean;
+  isTeachRookie: boolean;
+  hintCount: 0 | 1 | 2;
+  skipOutcome: boolean;
+}): {
+  updatedProgress: NodeProgressState;
+  stepDownNodeId: string | null;
+  shouldSave: boolean;
+  bossShieldCleared: boolean;
+} {
+  const {
+    node,
+    currentProgress,
+    isCorrect,
+    bossFailed,
+    isBossAttempt,
+    bossShieldIndex,
+    isRecharge,
+    isTeachRookie,
+    hintCount,
+    skipOutcome,
+  } = params;
+
+  if (skipOutcome) {
+    return {
+      updatedProgress: currentProgress,
+      stepDownNodeId: null,
+      shouldSave: false,
+      bossShieldCleared: false,
+    };
+  }
+
+  // Shields 1 & 2 of Tri-Trial Boss: clear shield without premature mastery or reset.
+  if (isBossAttempt && isCorrect && (bossShieldIndex === 1 || bossShieldIndex === 2)) {
+    return {
+      updatedProgress: currentProgress,
+      stepDownNodeId: null,
+      shouldSave: false,
+      bossShieldCleared: true,
+    };
+  }
+
+  // Spaced Retrieval Recharge: update stabilityDays / nextReviewAt without demoting mastery.
+  // Do NOT drop stability on Hint 0/1 miss, and do NOT promote stability when hintCount > 0.
+  if (isRecharge) {
+    if (isCorrect) {
+      if (hintCount > 0) {
+        return {
+          updatedProgress: currentProgress,
+          stepDownNodeId: null,
+          shouldSave: false,
+          bossShieldCleared: false,
+        };
+      }
+      const review = computeNextReviewAt(currentProgress.stabilityDays, true);
+      return {
+        updatedProgress: {
+          ...currentProgress,
+          status: "mastered",
+          consecutiveFailures: 0,
+          gapFlag: false,
+          stabilityDays: review.stabilityDays,
+          nextReviewAt: review.nextReviewAt,
+        },
+        stepDownNodeId: null,
+        shouldSave: true,
+        bossShieldCleared: false,
+      };
+    }
+    if (hintCount < 2) {
+      return {
+        updatedProgress: currentProgress,
+        stepDownNodeId: null,
+        shouldSave: false,
+        bossShieldCleared: false,
+      };
+    }
+    const review = computeNextReviewAt(currentProgress.stabilityDays, false);
+    return {
+      updatedProgress: {
+        ...currentProgress,
+        status: "mastered",
+        stabilityDays: review.stabilityDays,
+        nextReviewAt: review.nextReviewAt,
+      },
+      stepDownNodeId: null,
+      shouldSave: true,
+      bossShieldCleared: false,
+    };
+  }
+
+  // Preserve mastery, stabilityDays, and nextReviewAt on non-boss, non-recharge replays (both pass & fail).
+  if (currentProgress.status === "mastered" && !isBossAttempt) {
+    if (isCorrect) {
+      return {
+        updatedProgress: {
+          ...currentProgress,
+          streak: currentProgress.streak + 1,
+          consecutiveFailures: 0,
+        },
+        stepDownNodeId: null,
+        shouldSave: true,
+        bossShieldCleared: false,
+      };
+    }
+    return {
+      updatedProgress: currentProgress,
+      stepDownNodeId: null,
+      shouldSave: false,
+      bossShieldCleared: false,
+    };
+  }
+
+  // Teach-Rookie awards XP when correct, but never advances Boss streak or penalizes unmastered nodes.
+  if (isTeachRookie) {
+    return {
+      updatedProgress: currentProgress,
+      stepDownNodeId: null,
+      shouldSave: false,
+      bossShieldCleared: false,
+    };
+  }
+
+  const shouldRecordOutcome = isCorrect || bossFailed || hintCount >= 2;
+  if (!shouldRecordOutcome) {
+    return {
+      updatedProgress: currentProgress,
+      stepDownNodeId: null,
+      shouldSave: false,
+      bossShieldCleared: false,
+    };
+  }
+
+  const isFinalBoss =
+    isBossAttempt && (bossShieldIndex === 3 || bossShieldIndex === undefined);
+
+  const outcome = applyCardOutcome({
+    node,
+    current: currentProgress,
+    passedUnassisted: isCorrect && (hintCount === 0 || isTeachRookie),
+    isBossAttempt: isFinalBoss,
+  });
+
+  let nextState = outcome.nextState;
+  if (isFinalBoss && isCorrect && nextState.status === "mastered") {
+    const initialReview = computeNextReviewAt(undefined, true);
+    nextState = {
+      ...nextState,
+      stabilityDays: initialReview.stabilityDays,
+      nextReviewAt: initialReview.nextReviewAt,
+    };
+  }
+
+  return {
+    updatedProgress: nextState,
+    stepDownNodeId: outcome.stepDownNodeId,
+    shouldSave: true,
+    bossShieldCleared: false,
+  };
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -64,6 +492,41 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unknown skill node" }, { status: 404 });
     }
 
+    const isTeachRookie = input.card_mode === "teach_rookie";
+    const isBossAttempt = Boolean(input.is_boss_attempt);
+    const isTrackAEval = node.track === "A" || isTeachRookie;
+
+    let bossTargetNode: SkillNode | undefined;
+    if (input.boss_target_node_id) {
+      bossTargetNode = NODES.find((n) => n.id === input.boss_target_node_id);
+      if (
+        !bossTargetNode ||
+        (bossTargetNode.id !== node.id &&
+          !bossTargetNode.prerequisite_ids.includes(node.id))
+      ) {
+        return NextResponse.json(
+          { error: "Invalid boss_target_node_id" },
+          { status: 400 },
+        );
+      }
+    }
+    const progressNode = bossTargetNode ?? node;
+
+    if (!isTrackAEval) {
+      const exactTrackB = TRACK_B_CARDS.find(
+        (c) => c.card_seed === input.card_seed,
+      );
+      if (exactTrackB && exactTrackB.node_id !== node.id) {
+        return NextResponse.json(
+          { error: "card_seed does not match node_id" },
+          { status: 400 },
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // DEV MEMORY MODE
+    // -------------------------------------------------------------------------
     if (isDevMemoryMode()) {
       const store = getDevStore();
       const cached = store.idempotencyCache.get(input.idempotency_key);
@@ -72,28 +535,53 @@ export async function POST(req: NextRequest) {
       }
 
       const currentProgress =
-        store.progress.get(node.id) ?? getDefaultNodeProgress();
-      const rawDevArcPhase = computeArcPhase(store.activeSeconds);
+        store.progress.get(progressNode.id) ?? getDefaultNodeProgress();
+      const wasAlreadyMastered = currentProgress.status === "mastered";
+      const isRecharge =
+        input.card_mode === "recharge" &&
+        currentProgress.status === "mastered" &&
+        isReviewDue(currentProgress);
+      const rawDevArcPhase = computeArcPhase(store.activeSeconds, 25);
       const devArcPhase: DiagnosticContext["pacing_state"]["arc_phase"] =
         rawDevArcPhase === "wrapped" ? "closer" : rawDevArcPhase;
       const devStrikeCount: 0 | 1 =
         currentProgress.consecutiveFailures >= 1 ? 1 : 0;
+      const ageBand: AgeBand = "7-8";
 
       let payload: Record<string, unknown>;
       let errorCode: ErrorCode | null = null;
       let turnPrompt = "";
       let turnContent = input.answer;
       let skipOutcome = false;
+      let isSteelmanStep = false;
 
-      if (node.track === "A") {
-        const gen = TRACK_A_GENERATORS[node.id];
-        if (!gen) {
-          return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+      if (isTrackAEval) {
+        let generated: GeneratorOutput;
+        if (isTeachRookie) {
+          const recentError = parseRookieErrorFromSeed(input.card_seed);
+          generated = generateRookieBotCard(node.id, input.card_seed, recentError);
+        } else {
+          const gen = TRACK_A_GENERATORS[node.id];
+          if (!gen) {
+            return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+          }
+          generated = gen(input.card_seed, tier);
         }
-        const generated = gen(input.card_seed, tier);
         turnPrompt = generated.prompt;
 
         if (input.request_hint) {
+          // Enforce "Try First" Static Hint 1 at $0 before any Gemini call.
+          if (input.hint_count === 0) {
+            return NextResponse.json({
+              correct: false,
+              evaluator_tag: "deterministic",
+              intent: "on_task",
+              reply: generated.static_hints.default,
+              hint_count: 1,
+              llm_called: false,
+              coach_source: "static",
+            });
+          }
           if (process.env.GEMINI_API_KEY) {
             const diagnostic: DiagnosticContext = {
               skill_status: currentProgress.status,
@@ -111,6 +599,7 @@ export async function POST(req: NextRequest) {
               hintCount: input.hint_count,
               diagnostic,
               errorCode: null,
+              ageBand,
             });
             if (!coached.usedFallback) {
               store.llmCents += 1;
@@ -147,11 +636,13 @@ export async function POST(req: NextRequest) {
             correct: true,
             evaluator_tag: "deterministic",
             intent: "on_task",
-            reply: "Solved! No hints needed.",
+            reply: isTeachRookie
+              ? "Great catch! You helped Rookie Bot spot the exact mistake."
+              : "Solved! No hints needed.",
             llm_called: false,
             coach_source: "deterministic",
           };
-        } else if (input.is_boss_attempt) {
+        } else if (isBossAttempt) {
           payload = {
             correct: false,
             boss_failed: true,
@@ -195,6 +686,7 @@ export async function POST(req: NextRequest) {
             hintCount: input.hint_count,
             diagnostic,
             errorCode: verdict.error_code,
+            ageBand,
           });
           if (!coached.usedFallback) {
             store.llmCents += 1;
@@ -223,95 +715,141 @@ export async function POST(req: NextRequest) {
         }
       } else {
         const card = getTrackBCard(node.id, input.card_seed);
+        if (card.node_id !== node.id) {
+          return NextResponse.json(
+            { error: "card_seed does not match node_id" },
+            { status: 400 },
+          );
+        }
         turnPrompt = card.prompt;
-        if (card.rung === 1) {
-          const idx = Number(input.answer);
-          const correct = idx === card.correct_sentence_index;
-          if (!Number.isNaN(idx) && card.sentences[idx]) {
-            turnContent = card.sentences[idx];
-          }
-          const bossBlocked = Boolean(input.is_boss_attempt && !correct);
-          errorCode = correct ? null : "missing_evidence";
-          payload = {
-            correct,
-            ...(bossBlocked ? { boss_failed: true } : {}),
-            evaluator_tag: "deterministic",
-            error_code: errorCode,
-            intent: "on_task",
-            reply: correct
-              ? card.why_clue
-                ? `You found the clue! ${card.why_clue}`
-                : "You found the exact clue sentence!"
-              : bossBlocked
-                ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
-                : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
-            llm_called: false,
-            coach_source: bossBlocked ? "boss_block" : "deterministic",
-          };
-        } else if (process.env.GEMINI_API_KEY) {
-          const graded = await gradeTrackBRubric({
-            passage: card.passage,
-            prompt: card.prompt,
-            childResponse: input.answer,
-          });
-          if (graded.usedFallback) {
-            errorCode = null;
-            skipOutcome = true;
+
+        if (
+          input.debate_round === 1 &&
+          (node.id === "rhetoric-debate-sparring" || card.card_mode === "debate_spar")
+        ) {
+          skipOutcome = true;
+          if (process.env.GEMINI_API_KEY) {
+            const challenger = await runDebateChallenger({
+              topicPrompt: card.prompt,
+              childClaim: input.answer,
+              round: 1,
+              ageBand,
+            });
+            if (!challenger.usedFallback) {
+              store.llmCents += 1;
+            }
+            const isOnTask = challenger.intent === "on_task";
             payload = {
               correct: false,
+              ...(isOnTask
+                ? { debate_round: 1, debate_objection: challenger.reply }
+                : {}),
               evaluator_tag: "rubric",
-              error_code: null,
-              intent: "on_task",
-              reply:
-                "Our writing helper had trouble connecting just now. Please tap Submit again in a moment!",
-              llm_called: false,
-              coach_source: "fallback",
+              intent: challenger.intent,
+              reply: challenger.reply,
+              llm_called: !challenger.usedFallback,
+              coach_source: challenger.usedFallback ? "fallback" : "gemini",
             };
           } else {
-            store.rubricCents += 1;
-            const passed =
-              graded.result.has_claim &&
-              graded.result.reason_supports_claim &&
-              graded.result.cites_specific_detail;
-            const bossBlocked = Boolean(input.is_boss_attempt && !passed);
-            errorCode = !graded.result.has_claim
-              ? "missing_claim"
-              : !graded.result.reason_supports_claim
-                ? "weak_reason"
-                : !graded.result.cites_specific_detail
-                  ? "missing_evidence"
-                  : null;
+            const staticObjection =
+              "What would happen if this plan cost more or did not work fairly for everyone?";
             payload = {
-              correct: passed,
-              ...(bossBlocked ? { boss_failed: true } : {}),
+              correct: false,
+              debate_round: 1,
+              debate_objection: staticObjection,
               evaluator_tag: "rubric",
-              rubric: graded.result,
-              error_code: errorCode,
               intent: "on_task",
-              reply: passed
-                ? "Clear claim, reason, and text clue."
-                : bossBlocked
-                  ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
-                  : graded.result.coach_hint ??
-                    "Add a clear claim, a reason, and one clue from the passage.",
-              llm_called: true,
-              coach_source: bossBlocked ? "boss_block" : "gemini",
+              reply: staticObjection,
+              llm_called: false,
+              coach_source: "static",
             };
           }
         } else {
-          const devPassed = input.answer.trim().length > 15;
-          const bossBlocked = Boolean(input.is_boss_attempt && !devPassed);
-          payload = {
-            correct: devPassed,
-            ...(bossBlocked ? { boss_failed: true } : {}),
-            evaluator_tag: "rubric",
-            intent: "on_task",
-            reply: bossBlocked
-              ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
-              : "Dev preview mode (no GEMINI_API_KEY set): saved your response! Add GEMINI_API_KEY to enable rubric grading.",
-            llm_called: false,
-            coach_source: bossBlocked ? "boss_block" : "static",
-          };
+          const det = evaluateTrackBDeterministic(
+            card,
+            input.answer,
+            isBossAttempt,
+            input.debate_round,
+          );
+          if (det.handled) {
+            turnContent = det.turnContent;
+            errorCode = det.errorCode;
+            if (det.skipOutcome) skipOutcome = true;
+            if (det.isSteelmanStep) isSteelmanStep = true;
+            payload = {
+              correct: det.correct,
+              ...(det.bossFailed ? { boss_failed: true } : {}),
+              ...(det.steelmanPassed !== undefined
+                ? { steelman_passed: det.steelmanPassed }
+                : {}),
+              evaluator_tag: "deterministic",
+              error_code: errorCode,
+              intent: "on_task",
+              reply: det.reply,
+              llm_called: false,
+              coach_source: det.bossFailed ? "boss_block" : "deterministic",
+            };
+          } else if (process.env.GEMINI_API_KEY) {
+            const graded = await gradeTrackBRubric({
+              passage: card.passage,
+              prompt: card.prompt,
+              childResponse: input.answer,
+              nodeId: node.id,
+              ageBand,
+              priorObjection: input.prior_objection,
+            });
+            if (graded.usedFallback) {
+              errorCode = null;
+              skipOutcome = true;
+              payload = {
+                correct: false,
+                evaluator_tag: "rubric",
+                error_code: null,
+                intent: "on_task",
+                reply:
+                  "Our writing helper had trouble connecting just now. Please tap Submit again in a moment!",
+                llm_called: false,
+                coach_source: "fallback",
+              };
+            } else {
+              store.rubricCents += 1;
+              const passed = didPassRubric(graded.result);
+              const bossBlocked = Boolean(isBossAttempt && !passed);
+              errorCode = getRubricErrorCode(graded.result);
+              payload = {
+                correct: passed,
+                ...(bossBlocked ? { boss_failed: true } : {}),
+                ...(input.debate_round === 2 ? { debate_round: 2 } : {}),
+                evaluator_tag: "rubric",
+                rubric: graded.result,
+                error_code: errorCode,
+                intent: "on_task",
+                reply: passed
+                  ? "Clear claim, reason, and text clue."
+                  : bossBlocked
+                    ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                    : graded.result.coach_hint ??
+                      "Add a clear claim, a reason, and one clue from the passage.",
+                llm_called: true,
+                coach_source: bossBlocked ? "boss_block" : "gemini",
+              };
+            }
+          } else {
+            const devPassed = input.answer.trim().length > 15;
+            const bossBlocked = Boolean(isBossAttempt && !devPassed);
+            payload = {
+              correct: devPassed,
+              ...(bossBlocked ? { boss_failed: true } : {}),
+              ...(input.debate_round === 2 ? { debate_round: 2 } : {}),
+              evaluator_tag: "rubric",
+              intent: "on_task",
+              reply: bossBlocked
+                ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                : "Dev preview mode (no GEMINI_API_KEY set): saved your response! Add GEMINI_API_KEY to enable rubric grading.",
+              llm_called: false,
+              coach_source: bossBlocked ? "boss_block" : "static",
+            };
+          }
         }
       }
 
@@ -321,48 +859,66 @@ export async function POST(req: NextRequest) {
       );
       const isCorrect = payload.correct === true;
       const bossFailed = payload.boss_failed === true;
-      const shouldRecordOutcome =
-        !skipOutcome && (isCorrect || bossFailed || input.hint_count >= 2);
-      let stepDownNodeId: string | null = null;
-      let updatedProgress = currentProgress;
 
-      if (!store.progress.has(node.id)) {
-        store.progress.set(node.id, currentProgress);
+      if (!store.progress.has(progressNode.id)) {
+        store.progress.set(progressNode.id, currentProgress);
       }
 
-      if (shouldRecordOutcome) {
-        const outcome = applyCardOutcome({
-          node,
-          current: currentProgress,
-          passedUnassisted: isCorrect && input.hint_count === 0,
-          isBossAttempt: Boolean(input.is_boss_attempt),
-        });
-        updatedProgress = outcome.nextState;
-        stepDownNodeId = outcome.stepDownNodeId;
-
-        // In dev preview mode, make Boss Stage playable immediately after 3 solves.
+      const progressRes = resolveProgressUpdate({
+        node: progressNode,
+        currentProgress,
+        isCorrect,
+        bossFailed,
+        isBossAttempt,
+        bossShieldIndex: input.boss_shield_index,
+        isRecharge,
+        isTeachRookie,
+        hintCount: input.hint_count,
+        skipOutcome,
+      });
+      const updatedProgress = progressRes.updatedProgress;
+      if (progressRes.shouldSave) {
         if (updatedProgress.streak >= 3 && updatedProgress.status !== "mastered") {
           updatedProgress.bossDueAt = new Date(0);
         }
-
-        store.progress.set(node.id, updatedProgress);
+        store.progress.set(progressNode.id, updatedProgress);
       }
 
       const nextMap = serializeQuestMap(store);
       const newlyUnlocked = nextMap
         .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
         .map((n) => ({ id: n.id, title: n.title }));
-      const xpEarned = isCorrect
-        ? Boolean(input.is_boss_attempt)
-          ? XP_BOSS_DEFEAT
-          : input.hint_count === 0
-            ? XP_FIRST_TRY
-            : XP_ASSISTED
-        : 0;
+
+      const baseXp = skipOutcome
+        ? 0
+        : computeBaseXp({
+            isCorrect,
+            isTeachRookie,
+            isBossAttempt,
+            bossShieldIndex: input.boss_shield_index,
+            isRecharge,
+            wasAlreadyMastered,
+            hintCount: input.hint_count,
+          });
+      const allowHonestRadar =
+        !isTeachRookie && !wasAlreadyMastered && !isSteelmanStep;
+      const { bonusXp: confidenceBonusXp, calibrationNote } = skipOutcome
+        ? { bonusXp: 0, calibrationNote: null }
+        : computeConfidenceBonus(input.confidence, isCorrect, allowHonestRadar);
+      const xpEarned = baseXp + confidenceBonusXp;
 
       const enrichedPayload = {
         ...payload,
+        counts_for_accuracy: !skipOutcome,
+        ...(progressRes.bossShieldCleared
+          ? {
+              boss_shield_cleared: true,
+              boss_shield_index: input.boss_shield_index,
+            }
+          : {}),
         xp_earned: xpEarned,
+        ...(confidenceBonusXp > 0 ? { confidence_bonus_xp: confidenceBonusXp } : {}),
+        ...(calibrationNote ? { calibration_note: calibrationNote } : {}),
         node_progress: {
           status: updatedProgress.status,
           streak: updatedProgress.streak,
@@ -372,7 +928,7 @@ export async function POST(req: NextRequest) {
           ),
           gap_flag: updatedProgress.gapFlag,
         },
-        step_down_node_id: stepDownNodeId,
+        step_down_node_id: progressRes.stepDownNodeId,
         newly_unlocked_nodes: newlyUnlocked,
         quest_map: nextMap,
       };
@@ -400,15 +956,35 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(enrichedPayload);
     }
 
+    // -------------------------------------------------------------------------
+    // POSTGRES MODE
+    // -------------------------------------------------------------------------
+    if (!UUID_RE.test(input.session_id)) {
+      return NextResponse.json({ error: "Invalid session_id" }, { status: 400 });
+    }
+
     const pool = getPool();
 
-    // Idempotency replay check
-    const existing = await pool.query<{ response_cache: unknown }>(
-      `SELECT response_cache
-       FROM transcript_turns
-       WHERE idempotency_key = $1
+    // Verify session belongs to the authenticated child BEFORE eval/LLM/inserts.
+    const sessionRes = await pool.query<{ active_seconds: number }>(
+      `SELECT active_seconds
+       FROM sessions
+       WHERE id = $1 AND child_id = $2
        LIMIT 1`,
-      [input.idempotency_key],
+      [input.session_id, childId],
+    );
+    if (!sessionRes.rowCount || sessionRes.rowCount === 0) {
+      return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
+
+    // Idempotency replay check (scoped to authenticated child's sessions)
+    const existing = await pool.query<{ response_cache: unknown }>(
+      `SELECT t.response_cache
+       FROM transcript_turns t
+       JOIN sessions s ON s.id = t.session_id
+       WHERE t.idempotency_key = $1 AND s.child_id = $2
+       LIMIT 1`,
+      [input.idempotency_key, childId],
     );
     if (existing.rowCount && existing.rowCount > 0 && existing.rows[0].response_cache) {
       return NextResponse.json(existing.rows[0].response_cache);
@@ -426,12 +1002,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const progressMap = await loadChildProgressMap(pool, childId);
+    const [progressMap, childProfile] = await Promise.all([
+      loadChildProgressMap(pool, childId),
+      getChildProfile(pool, childId),
+    ]);
+    const ageBand: AgeBand = childProfile?.age_band ?? "7-8";
+    const activeSeconds = sessionRes.rows[0].active_seconds ?? 240;
+    const rawArcPhase = computeArcPhase(activeSeconds, 25);
+    const arcPhase: DiagnosticContext["pacing_state"]["arc_phase"] =
+      rawArcPhase === "wrapped" ? "closer" : rawArcPhase;
+
     const prevMap = buildQuestMapView(NODES, progressMap);
     const prevUnlocked = new Set(
       prevMap.filter((n) => n.status !== "locked").map((n) => n.id),
     );
-    const currentProgress = progressMap.get(node.id) ?? getDefaultNodeProgress();
+    const currentProgress =
+      progressMap.get(progressNode.id) ?? getDefaultNodeProgress();
+    const wasAlreadyMastered = currentProgress.status === "mastered";
+    const isRecharge =
+      input.card_mode === "recharge" &&
+      currentProgress.status === "mastered" &&
+      isReviewDue(currentProgress);
     const strikeCount: 0 | 1 =
       currentProgress.consecutiveFailures >= 1 ? 1 : 0;
 
@@ -441,16 +1032,36 @@ export async function POST(req: NextRequest) {
     let turnPrompt = "";
     let turnContent = input.answer;
     let skipOutcome = false;
+    let isSteelmanStep = false;
 
-    if (node.track === "A") {
-      const gen = TRACK_A_GENERATORS[node.id];
-      if (!gen) {
-        return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+    if (isTrackAEval) {
+      let generated: GeneratorOutput;
+      if (isTeachRookie) {
+        const recentError = parseRookieErrorFromSeed(input.card_seed);
+        generated = generateRookieBotCard(node.id, input.card_seed, recentError);
+      } else {
+        const gen = TRACK_A_GENERATORS[node.id];
+        if (!gen) {
+          return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+        }
+        generated = gen(input.card_seed, tier);
       }
-      const generated = gen(input.card_seed, tier);
       turnPrompt = generated.prompt;
 
       if (input.request_hint) {
+        // Enforce "Try First" Static Hint 1 at $0 before reserving LLM budget.
+        if (input.hint_count === 0) {
+          return NextResponse.json({
+            correct: false,
+            evaluator_tag: "deterministic",
+            intent: "on_task",
+            reply: generated.static_hints.default,
+            hint_count: 1,
+            llm_called: false,
+            coach_source: "static",
+          });
+        }
+
         const reservation = await reserveBucketBudget("llm", 1);
         if (!reservation.allowed) {
           return NextResponse.json({
@@ -468,7 +1079,7 @@ export async function POST(req: NextRequest) {
           skill_status: currentProgress.status,
           recent_error_codes: [],
           pacing_state: {
-            arc_phase: "frontier",
+            arc_phase: arcPhase,
             hint_count: input.hint_count,
             strike_count: strikeCount,
           },
@@ -480,6 +1091,7 @@ export async function POST(req: NextRequest) {
           hintCount: input.hint_count,
           diagnostic,
           errorCode: null,
+          ageBand,
         });
         await commitBucketBudget({
           bucket: "llm",
@@ -514,11 +1126,13 @@ export async function POST(req: NextRequest) {
           correct: true,
           evaluator_tag: "deterministic",
           intent: "on_task",
-          reply: "Solved! No hints needed.",
+          reply: isTeachRookie
+            ? "Great catch! You helped Rookie Bot spot the exact mistake."
+            : "Solved! No hints needed.",
           llm_called: false,
           coach_source: "deterministic",
         };
-      } else if (input.is_boss_attempt) {
+      } else if (isBossAttempt) {
         responsePayload = {
           correct: false,
           boss_failed: true,
@@ -574,7 +1188,7 @@ export async function POST(req: NextRequest) {
             skill_status: currentProgress.status,
             recent_error_codes: verdict.error_code ? [verdict.error_code] : [],
             pacing_state: {
-              arc_phase: "frontier",
+              arc_phase: arcPhase,
               hint_count: input.hint_count,
               strike_count: strikeCount,
             },
@@ -586,6 +1200,7 @@ export async function POST(req: NextRequest) {
             hintCount: input.hint_count,
             diagnostic,
             errorCode: verdict.error_code,
+            ageBand,
           });
           intent = coached.result.intent;
           await commitBucketBudget({
@@ -612,101 +1227,156 @@ export async function POST(req: NextRequest) {
       }
     } else {
       const card = getTrackBCard(node.id, input.card_seed);
+      if (card.node_id !== node.id) {
+        return NextResponse.json(
+          { error: "card_seed does not match node_id" },
+          { status: 400 },
+        );
+      }
       turnPrompt = card.prompt;
-      if (card.rung === 1) {
-        const idx = Number(input.answer);
-        const correct = idx === card.correct_sentence_index;
-        if (!Number.isNaN(idx) && card.sentences[idx]) {
-          turnContent = card.sentences[idx];
-        }
-        const bossBlocked = Boolean(input.is_boss_attempt && !correct);
-        errorCode = correct ? null : "missing_evidence";
-        responsePayload = {
-          correct,
-          ...(bossBlocked ? { boss_failed: true } : {}),
-          evaluator_tag: "deterministic",
-          error_code: errorCode,
-          intent: "on_task",
-          reply: correct
-            ? card.why_clue
-              ? `You found the clue! ${card.why_clue}`
-              : "You found the exact clue sentence!"
-            : bossBlocked
-              ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
-              : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
-          llm_called: false,
-          coach_source: bossBlocked ? "boss_block" : "deterministic",
-        };
-      } else {
-        const reservation = await reserveBucketBudget("rubric", 2);
+
+      if (
+        input.debate_round === 1 &&
+        (node.id === "rhetoric-debate-sparring" || card.card_mode === "debate_spar")
+      ) {
+        skipOutcome = true;
+        const reservation = await reserveBucketBudget("llm", 1);
         if (!reservation.allowed) {
-          skipOutcome = true;
+          const staticObjection =
+            "What would happen if this plan cost more or did not work fairly for everyone?";
           responsePayload = {
             correct: false,
+            debate_round: 1,
+            debate_objection: staticObjection,
             evaluator_tag: "rubric",
+            intent: "on_task",
+            reply: staticObjection,
             cap_reached: true,
-            reply:
-              "Rubric check budget is paused for this month. Try Rung 1 evidence clues instead!",
+            llm_called: false,
             coach_source: "static",
           };
         } else {
-          const graded = await gradeTrackBRubric({
-            passage: card.passage,
-            prompt: card.prompt,
-            childResponse: input.answer,
+          const challenger = await runDebateChallenger({
+            topicPrompt: card.prompt,
+            childClaim: input.answer,
+            round: 1,
+            ageBand,
           });
+          intent = challenger.intent;
           await commitBucketBudget({
-            bucket: "rubric",
+            bucket: "llm",
             reservedCents: reservation.reservedCents,
-            actualCents: graded.usedFallback ? 0 : 1,
+            actualCents: challenger.usedFallback ? 0 : 1,
             vendor: "google",
-            modelOrStt: "gemini-3.8-flash",
-            inputUnits: graded.inputTokens,
-            outputUnits: graded.outputTokens,
+            modelOrStt: "gemini-3.5-flash-lite",
+            inputUnits: challenger.inputTokens,
+            outputUnits: challenger.outputTokens,
             sessionId: input.session_id,
           });
-          if (graded.usedFallback) {
-            errorCode = null;
+          const isOnTask = challenger.intent === "on_task";
+          responsePayload = {
+            correct: false,
+            ...(isOnTask
+              ? { debate_round: 1, debate_objection: challenger.reply }
+              : {}),
+            evaluator_tag: "rubric",
+            intent: challenger.intent,
+            reply: challenger.reply,
+            llm_called: !challenger.usedFallback,
+            coach_source: challenger.usedFallback ? "fallback" : "gemini",
+          };
+        }
+      } else {
+        const det = evaluateTrackBDeterministic(
+          card,
+          input.answer,
+          isBossAttempt,
+          input.debate_round,
+        );
+        if (det.handled) {
+          turnContent = det.turnContent;
+          errorCode = det.errorCode;
+          if (det.skipOutcome) skipOutcome = true;
+          if (det.isSteelmanStep) isSteelmanStep = true;
+          responsePayload = {
+            correct: det.correct,
+            ...(det.bossFailed ? { boss_failed: true } : {}),
+            ...(det.steelmanPassed !== undefined
+              ? { steelman_passed: det.steelmanPassed }
+              : {}),
+            evaluator_tag: "deterministic",
+            error_code: errorCode,
+            intent: "on_task",
+            reply: det.reply,
+            llm_called: false,
+            coach_source: det.bossFailed ? "boss_block" : "deterministic",
+          };
+        } else {
+          const reservation = await reserveBucketBudget("rubric", 2);
+          if (!reservation.allowed) {
             skipOutcome = true;
             responsePayload = {
               correct: false,
               evaluator_tag: "rubric",
-              error_code: null,
-              intent: "on_task",
+              cap_reached: true,
               reply:
-                "Our writing helper had trouble connecting just now. Please tap Submit again in a moment!",
-              llm_called: false,
-              coach_source: "fallback",
+                "Rubric check budget is paused for this month. Try Rung 1 evidence clues instead!",
+              coach_source: "static",
             };
           } else {
-            const passed =
-              graded.result.has_claim &&
-              graded.result.reason_supports_claim &&
-              graded.result.cites_specific_detail;
-            const bossBlocked = Boolean(input.is_boss_attempt && !passed);
-            errorCode = !graded.result.has_claim
-              ? "missing_claim"
-              : !graded.result.reason_supports_claim
-                ? "weak_reason"
-                : !graded.result.cites_specific_detail
-                  ? "missing_evidence"
-                  : null;
-            responsePayload = {
-              correct: passed,
-              ...(bossBlocked ? { boss_failed: true } : {}),
-              evaluator_tag: "rubric",
-              rubric: graded.result,
-              error_code: errorCode,
-              intent: "on_task",
-              reply: passed
-                ? "Clear claim, reason, and text clue."
-                : bossBlocked
-                  ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
-                  : graded.result.coach_hint ??
-                    "Add a clear claim, a reason, and one clue from the passage.",
-              llm_called: true,
-              coach_source: bossBlocked ? "boss_block" : "gemini",
-            };
+            const graded = await gradeTrackBRubric({
+              passage: card.passage,
+              prompt: card.prompt,
+              childResponse: input.answer,
+              nodeId: node.id,
+              ageBand,
+              priorObjection: input.prior_objection,
+            });
+            await commitBucketBudget({
+              bucket: "rubric",
+              reservedCents: reservation.reservedCents,
+              actualCents: graded.usedFallback ? 0 : 1,
+              vendor: "google",
+              modelOrStt: "gemini-3.8-flash",
+              inputUnits: graded.inputTokens,
+              outputUnits: graded.outputTokens,
+              sessionId: input.session_id,
+            });
+            if (graded.usedFallback) {
+              errorCode = null;
+              skipOutcome = true;
+              responsePayload = {
+                correct: false,
+                evaluator_tag: "rubric",
+                error_code: null,
+                intent: "on_task",
+                reply:
+                  "Our writing helper had trouble connecting just now. Please tap Submit again in a moment!",
+                llm_called: false,
+                coach_source: "fallback",
+              };
+            } else {
+              const passed = didPassRubric(graded.result);
+              const bossBlocked = Boolean(isBossAttempt && !passed);
+              errorCode = getRubricErrorCode(graded.result);
+              responsePayload = {
+                correct: passed,
+                ...(bossBlocked ? { boss_failed: true } : {}),
+                ...(input.debate_round === 2 ? { debate_round: 2 } : {}),
+                evaluator_tag: "rubric",
+                rubric: graded.result,
+                error_code: errorCode,
+                intent: "on_task",
+                reply: passed
+                  ? "Clear claim, reason, and text clue."
+                  : bossBlocked
+                    ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                    : graded.result.coach_hint ??
+                      "Add a clear claim, a reason, and one clue from the passage.",
+                llm_called: true,
+                coach_source: bossBlocked ? "boss_block" : "gemini",
+              };
+            }
           }
         }
       }
@@ -714,24 +1384,23 @@ export async function POST(req: NextRequest) {
 
     const isCorrect = responsePayload.correct === true;
     const bossFailed = responsePayload.boss_failed === true;
-    const shouldRecordOutcome =
-      !skipOutcome && (isCorrect || bossFailed || input.hint_count >= 2);
-    const hadNodeProgress = progressMap.has(node.id);
-    let stepDownNodeId: string | null = null;
-    let updatedProgress = currentProgress;
+    const hadNodeProgress = progressMap.has(progressNode.id);
 
-    if (shouldRecordOutcome) {
-      const outcome = applyCardOutcome({
-        node,
-        current: currentProgress,
-        passedUnassisted: isCorrect && input.hint_count === 0,
-        isBossAttempt: Boolean(input.is_boss_attempt),
-      });
-      updatedProgress = outcome.nextState;
-      stepDownNodeId = outcome.stepDownNodeId;
-      progressMap.set(node.id, updatedProgress);
-    } else if (!hadNodeProgress) {
-      progressMap.set(node.id, currentProgress);
+    const progressRes = resolveProgressUpdate({
+      node: progressNode,
+      currentProgress,
+      isCorrect,
+      bossFailed,
+      isBossAttempt,
+      bossShieldIndex: input.boss_shield_index,
+      isRecharge,
+      isTeachRookie,
+      hintCount: input.hint_count,
+      skipOutcome,
+    });
+    const updatedProgress = progressRes.updatedProgress;
+    if (progressRes.shouldSave || !hadNodeProgress) {
+      progressMap.set(progressNode.id, updatedProgress);
     }
 
     const nextMap = buildQuestMapView(NODES, progressMap);
@@ -739,20 +1408,37 @@ export async function POST(req: NextRequest) {
       .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
       .map((n) => ({ id: n.id, title: n.title }));
 
-    const xpEarned = isCorrect
-      ? Boolean(input.is_boss_attempt)
-        ? XP_BOSS_DEFEAT
-        : input.hint_count === 0
-          ? XP_FIRST_TRY
-          : XP_ASSISTED
-      : 0;
-    const totalXp = xpEarned > 0 ? await addChildXp(pool, childId, xpEarned) : undefined;
+    const baseXp = skipOutcome
+      ? 0
+      : computeBaseXp({
+          isCorrect,
+          isTeachRookie,
+          isBossAttempt,
+          bossShieldIndex: input.boss_shield_index,
+          isRecharge,
+          wasAlreadyMastered,
+          hintCount: input.hint_count,
+        });
+    const allowHonestRadar =
+      !isTeachRookie && !wasAlreadyMastered && !isSteelmanStep;
+    const { bonusXp: confidenceBonusXp, calibrationNote } = skipOutcome
+      ? { bonusXp: 0, calibrationNote: null }
+      : computeConfidenceBonus(input.confidence, isCorrect, allowHonestRadar);
+    const xpEarned = baseXp + confidenceBonusXp;
 
-    const enrichedPayload = {
+    const enrichedPayload: Record<string, unknown> = {
       ...responsePayload,
+      counts_for_accuracy: !skipOutcome,
+      ...(progressRes.bossShieldCleared
+        ? {
+            boss_shield_cleared: true,
+            boss_shield_index: input.boss_shield_index,
+          }
+        : {}),
       prompt: turnPrompt,
       xp_earned: xpEarned,
-      ...(totalXp !== undefined ? { total_xp: totalXp } : {}),
+      ...(confidenceBonusXp > 0 ? { confidence_bonus_xp: confidenceBonusXp } : {}),
+      ...(calibrationNote ? { calibration_note: calibrationNote } : {}),
       node_progress: {
         status: updatedProgress.status,
         streak: updatedProgress.streak,
@@ -762,16 +1448,18 @@ export async function POST(req: NextRequest) {
         ),
         gap_flag: updatedProgress.gapFlag,
       },
-      step_down_node_id: stepDownNodeId,
+      step_down_node_id: progressRes.stepDownNodeId,
       newly_unlocked_nodes: newlyUnlocked,
       quest_map: nextMap,
     };
 
+    // Atomic idempotency insert FIRST — prevents double XP / progress / caps on concurrent retries.
     const insertRes = await pool.query<{ id: string }>(
       `INSERT INTO transcript_turns (
         session_id, node_id, card_seed, role, input_mode,
-        content, intent, error_code, idempotency_key, response_cache
-      ) VALUES ($1, $2, $3, 'child', $4, $5, $6, $7, $8, $9::jsonb)
+        content, intent, error_code, confidence, reflection_tag,
+        idempotency_key, response_cache
+      ) VALUES ($1, $2, $3, 'child', $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
       ON CONFLICT (idempotency_key) DO NOTHING
       RETURNING id`,
       [
@@ -782,19 +1470,48 @@ export async function POST(req: NextRequest) {
         turnContent,
         intent,
         errorCode,
+        input.confidence ?? null,
+        input.reflection_tag ?? null,
         input.idempotency_key,
         JSON.stringify(enrichedPayload),
       ],
     );
 
-    const turnId = insertRes.rows[0]?.id ?? null;
-    if (shouldRecordOutcome || !hadNodeProgress) {
+    if (!insertRes.rowCount || insertRes.rowCount === 0) {
+      const winner = await pool.query<{ response_cache: unknown }>(
+        `SELECT t.response_cache
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE t.idempotency_key = $1 AND s.child_id = $2
+         LIMIT 1`,
+        [input.idempotency_key, childId],
+      );
+      if (winner.rowCount && winner.rowCount > 0 && winner.rows[0].response_cache) {
+        return NextResponse.json(winner.rows[0].response_cache);
+      }
+      return NextResponse.json(
+        { error: "Duplicate idempotency key" },
+        { status: 409 },
+      );
+    }
+
+    const turnId = insertRes.rows[0].id;
+    if (xpEarned > 0) {
+      const totalXp = await addChildXp(pool, childId, xpEarned);
+      enrichedPayload.total_xp = totalXp;
+      await pool.query(
+        `UPDATE transcript_turns SET response_cache = $2::jsonb WHERE id = $1`,
+        [turnId, JSON.stringify(enrichedPayload)],
+      );
+    }
+
+    if (progressRes.shouldSave || !hadNodeProgress) {
       await saveNodeProgress({
         pool,
         childId,
-        nodeId: node.id,
+        nodeId: progressNode.id,
         state: updatedProgress,
-        evaluatorTag: node.evaluator_type,
+        evaluatorTag: isTrackAEval ? "deterministic" : "rubric",
         turnId,
       });
     }

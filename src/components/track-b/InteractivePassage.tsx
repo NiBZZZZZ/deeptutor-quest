@@ -89,7 +89,7 @@ export function InteractivePassage({ passage }: { passage: string }) {
               <button
                 type="button"
                 onClick={() => handleHear(selected)}
-                className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-800 hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-800 hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <span aria-hidden="true">🔊</span>
                 Hear
@@ -99,7 +99,7 @@ export function InteractivePassage({ passage }: { passage: string }) {
               type="button"
               onClick={handleClose}
               aria-label="Close definition"
-              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-indigo-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-indigo-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               ✕
             </button>

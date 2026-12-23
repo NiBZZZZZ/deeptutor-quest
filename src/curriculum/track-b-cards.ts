@@ -917,6 +917,871 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     prompt: "In 2–4 sentences, take a side, respond to the critics' counterargument, and cite evidence from the passage.",
     vocab_hints: ["counterargument", "however", "evidence", "claim", "reason"],
   },
+
+  // ---------------------------------------------------------------------------
+  // read-fact-opinion-inference — Rung 1 (6 cards, card_mode: "stamp_sort")
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-backyard-bowl",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "The Empty Dog Bowl",
+    passage:
+      "The metal dog bowl on the porch is completely empty and licked clean. Bruno probably ate his breakfast early before anyone woke up. Golden retrievers are the friendliest pets in the neighborhood.",
+    sentences: [
+      "The metal dog bowl on the porch is completely empty and licked clean.",
+      "Bruno probably ate his breakfast early before anyone woke up.",
+      "Golden retrievers are the friendliest pets in the neighborhood.",
+    ],
+    statements: [
+      {
+        text: "The metal dog bowl on the porch is completely empty and licked clean.",
+        expected: "FACT",
+      },
+      {
+        text: "Bruno probably ate his breakfast early before anyone woke up.",
+        expected: "INFERENCE",
+      },
+      {
+        text: "Golden retrievers are the friendliest pets in the neighborhood.",
+        expected: "OPINION",
+      },
+    ],
+    prompt: "Stamp each statement as a FACT (provable right now), INFERENCE (smart guess from clues), or OPINION (personal feeling).",
+    why_clue: "The empty bowl can be directly observed, eating early is a clue-based guess, and 'friendliest' is a personal judgment.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-soccer-field",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "After the Soccer Match",
+    passage:
+      "Soccer is the most exciting sport you can ever play at school. Our team scored three goals while the other team scored two goals. The other goalie must have been exhausted from blocking twelve hard shots.",
+    sentences: [
+      "Soccer is the most exciting sport you can ever play at school.",
+      "Our team scored three goals while the other team scored two goals.",
+      "The other goalie must have been exhausted from blocking twelve hard shots.",
+    ],
+    statements: [
+      {
+        text: "Soccer is the most exciting sport you can ever play at school.",
+        expected: "OPINION",
+      },
+      {
+        text: "Our team scored three goals while the other team scored two goals.",
+        expected: "FACT",
+      },
+      {
+        text: "The other goalie must have been exhausted from blocking twelve hard shots.",
+        expected: "INFERENCE",
+      },
+    ],
+    prompt: "Stamp each statement as FACT, INFERENCE, or OPINION.",
+    why_clue: "'Most exciting' is a feeling, the 3-to-2 score is checkable, and guessing the goalie felt exhausted uses clues without reading their mind.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-park-bench",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "The Snowy Sidewalk",
+    passage:
+      "Someone wearing boots probably walked to the mailbox right after the snow stopped. Two deep footprints stretch from the front steps to the street. Winter mornings feel way too chilly to be fun.",
+    sentences: [
+      "Someone wearing boots probably walked to the mailbox right after the snow stopped.",
+      "Two deep footprints stretch from the front steps to the street.",
+      "Winter mornings feel way too chilly to be fun.",
+    ],
+    statements: [
+      {
+        text: "Someone wearing boots probably walked to the mailbox right after the snow stopped.",
+        expected: "INFERENCE",
+      },
+      {
+        text: "Two deep footprints stretch from the front steps to the street.",
+        expected: "FACT",
+      },
+      {
+        text: "Winter mornings feel way too chilly to be fun.",
+        expected: "OPINION",
+      },
+    ],
+    prompt: "Stamp each statement as FACT, INFERENCE, or OPINION.",
+    why_clue: "Footprints are directly measurable facts; imagining who walked and when is an inference; 'too chilly to be fun' is an opinion.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-art-table",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "The Paint-Splattered Desk",
+    passage:
+      "Bright blue paint makes every poster look ten times cooler. Leo likely rushed to clean up before the bell rang. Three wet brushes are still sitting inside a blue water jar.",
+    sentences: [
+      "Bright blue paint makes every poster look ten times cooler.",
+      "Leo likely rushed to clean up before the bell rang.",
+      "Three wet brushes are still sitting inside a blue water jar.",
+    ],
+    statements: [
+      {
+        text: "Bright blue paint makes every poster look ten times cooler.",
+        expected: "OPINION",
+      },
+      {
+        text: "Leo likely rushed to clean up before the bell rang.",
+        expected: "INFERENCE",
+      },
+      {
+        text: "Three wet brushes are still sitting inside a blue water jar.",
+        expected: "FACT",
+      },
+    ],
+    prompt: "Stamp each statement as FACT, INFERENCE, or OPINION.",
+    why_clue: "Counting three wet brushes is a fact, guessing Leo rushed is an inference, and calling blue 'cooler' is an opinion.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-library-return",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "The Popular Dragon Book",
+    passage:
+      "All twelve copies of the dragon comic were checked out before noon today. The author must be planning a sequel soon because readers love the series. Fantasy stories are better than science magazines.",
+    sentences: [
+      "All twelve copies of the dragon comic were checked out before noon today.",
+      "The author must be planning a sequel soon because readers love the series.",
+      "Fantasy stories are better than science magazines.",
+    ],
+    statements: [
+      {
+        text: "All twelve copies of the dragon comic were checked out before noon today.",
+        expected: "FACT",
+      },
+      {
+        text: "The author must be planning a sequel soon because readers love the series.",
+        expected: "INFERENCE",
+      },
+      {
+        text: "Fantasy stories are better than science magazines.",
+        expected: "OPINION",
+      },
+    ],
+    prompt: "Stamp each statement as FACT, INFERENCE, or OPINION.",
+    why_clue: "Checkout counts are facts, predicting a sequel is an inference, and saying fantasy is 'better' is a taste opinion.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+  {
+    node_id: "read-fact-opinion-inference",
+    card_seed: "foi-r1-bake-sale",
+    rung: 1,
+    card_mode: "stamp_sort",
+    title: "The Cupcake Stand",
+    passage:
+      "Our neighbors must really crave chocolate frosting this weekend. Every chocolate cupcake sold out in twenty minutes, while ten vanilla cupcakes remained on the tray. Chocolate frosting tastes way better than vanilla frosting.",
+    sentences: [
+      "Our neighbors must really crave chocolate frosting this weekend.",
+      "Every chocolate cupcake sold out in twenty minutes, while ten vanilla cupcakes remained on the tray.",
+      "Chocolate frosting tastes way better than vanilla frosting.",
+    ],
+    statements: [
+      {
+        text: "Our neighbors must really crave chocolate frosting this weekend.",
+        expected: "INFERENCE",
+      },
+      {
+        text: "Every chocolate cupcake sold out in twenty minutes, while ten vanilla cupcakes remained on the tray.",
+        expected: "FACT",
+      },
+      {
+        text: "Chocolate frosting tastes way better than vanilla frosting.",
+        expected: "OPINION",
+      },
+    ],
+    prompt: "Stamp each statement as FACT, INFERENCE, or OPINION.",
+    why_clue: "Sales numbers are provable facts; saying neighbors 'must crave' chocolate infers their motive; 'tastes way better' is an opinion.",
+    vocab_hints: ["fact", "opinion", "inference", "observe", "guess"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // rhetoric-weasel-xray — Rung 1 (6 cards, card_mode: "weasel_xray", idx 0..3)
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-shoes",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The Rocket Sneakers Ad",
+    passage:
+      "ZoomBolt sneakers weigh 190 grams per shoe and use rubber grip soles. Many experts claim ZoomBolt shoes help runners jump higher than ever before. Each box includes two spare blue laces and a printed care card.",
+    sentences: [
+      "ZoomBolt sneakers weigh 190 grams per shoe and use rubber grip soles.",
+      "Many experts claim ZoomBolt shoes help runners jump higher than ever before.",
+      "Each box includes two spare blue laces and a printed care card.",
+    ],
+    weasel_options: [
+      "190 grams per shoe",
+      "Many experts claim",
+      "rubber grip soles",
+      "two spare blue laces",
+    ],
+    correct_weasel_index: 1,
+    prompt: "Tap the sneaky weasel phrase that hides who made the claim or how it was proved.",
+    why_clue: "'Many experts claim' sounds impressive without naming a single scientist, study, or test.",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-battery",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The Turbo Battery Flyer",
+    passage:
+      "SparkMax batteries fit standard AA remote slots and ship in recycled cardboard. New power cells can last up to 80% longer on a single charge. Store spare batteries in a cool dry drawer away from sunlight.",
+    sentences: [
+      "SparkMax batteries fit standard AA remote slots and ship in recycled cardboard.",
+      "New power cells can last up to 80% longer on a single charge.",
+      "Store spare batteries in a cool dry drawer away from sunlight.",
+    ],
+    weasel_options: [
+      "up to 80% longer",
+      "standard AA remote slots",
+      "recycled cardboard",
+      "cool dry drawer",
+    ],
+    correct_weasel_index: 0,
+    prompt: "Tap the sneaky weasel phrase that sounds huge while guaranteeing almost nothing.",
+    why_clue: "'Up to 80% longer' lets a battery last only 1% longer (or even 0% longer) and still technically tell the truth!",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-juice",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The Berry Blast Bottle",
+    passage:
+      "BerryBlast pouches contain 180 milliliters of pear and raspberry drink with a twist cap. The label proudly warns that studies say skipping afternoon BerryBlast makes kids sleepy. Each carton packs eight pouches sealed in foil.",
+    sentences: [
+      "BerryBlast pouches contain 180 milliliters of pear and raspberry drink with a twist cap.",
+      "The label proudly warns that studies say skipping afternoon BerryBlast makes kids sleepy.",
+      "Each carton packs eight pouches sealed in foil.",
+    ],
+    weasel_options: [
+      "180 milliliters",
+      "twist cap",
+      "studies say",
+      "eight pouches",
+    ],
+    correct_weasel_index: 2,
+    prompt: "Tap the sneaky weasel phrase that borrows fake authority without linking a real source.",
+    why_clue: "'Studies say' never tells you WHICH studies, how many kids were tested, or who paid for them.",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-app",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The BrainBoost Game Banner",
+    passage:
+      "BrainBoost includes 15 color puzzles and a quiet mode toggle in settings. The store page promises that practically everyone raises their math score in one week. Free accounts can save three custom avatar hats.",
+    sentences: [
+      "BrainBoost includes 15 color puzzles and a quiet mode toggle in settings.",
+      "The store page promises that practically everyone raises their math score in one week.",
+      "Free accounts can save three custom avatar hats.",
+    ],
+    weasel_options: [
+      "15 color puzzles",
+      "quiet mode toggle",
+      "three custom avatar hats",
+      "practically everyone",
+    ],
+    correct_weasel_index: 3,
+    prompt: "Tap the sneaky weasel phrase that exaggerates without giving a real percentage.",
+    why_clue: "'Practically everyone' hides the actual count—was it 99 kids out of 100, or just 3 friends of the app maker?",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-pillow",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The CloudNap Pillow Box",
+    passage:
+      "CloudNap pillows measure 20 by 26 inches with a zippered cotton cover. Some people believe CloudNap prevents every single bad dream. Wash the outer cover in cold water on a gentle cycle.",
+    sentences: [
+      "CloudNap pillows measure 20 by 26 inches with a zippered cotton cover.",
+      "Some people believe CloudNap prevents every single bad dream.",
+      "Wash the outer cover in cold water on a gentle cycle.",
+    ],
+    weasel_options: [
+      "20 by 26 inches",
+      "Some people believe",
+      "zippered cotton cover",
+      "cold water",
+    ],
+    correct_weasel_index: 1,
+    prompt: "Tap the sneaky weasel phrase that lets the writer dodge proving the claim.",
+    why_clue: "'Some people believe' can mean just two people guessed it—it offers zero real proof.",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+  {
+    node_id: "rhetoric-weasel-xray",
+    card_seed: "ws-r1-cereal",
+    rung: 1,
+    card_mode: "weasel_xray",
+    title: "The HoneyOats Cereal Box",
+    passage:
+      "HoneyOats boxes hold 14 ounces of toasted oat rings with 9 grams of sugar per cup. The front banner claims our recipe tastes fresher than before according to leading tasters. Serve with cold milk or plain yogurt.",
+    sentences: [
+      "HoneyOats boxes hold 14 ounces of toasted oat rings with 9 grams of sugar per cup.",
+      "The front banner claims our recipe tastes fresher than before according to leading tasters.",
+      "Serve with cold milk or plain yogurt.",
+    ],
+    weasel_options: [
+      "14 ounces",
+      "9 grams of sugar",
+      "according to leading tasters",
+      "cold milk or plain yogurt",
+    ],
+    correct_weasel_index: 2,
+    prompt: "Tap the sneaky weasel phrase pretending unnamed judges proved the claim.",
+    why_clue: "'According to leading tasters' hides who the tasters are and whether they were even neutral.",
+    vocab_hints: ["weasel", "vague", "experts", "claim", "proof"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // ai-hallucination-hunter — Rung 1 (6 cards, card_mode: "source_check")
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-museum",
+    rung: 1,
+    card_mode: "source_check",
+    title: "Museum Trip Summary",
+    source_log: [
+      "Opening hours: Tuesday–Sunday, 10:00 AM to 5:00 PM (closed Mondays).",
+      "Student ticket price: $6 (free for kids under age 8).",
+      "Current exhibit: Ocean Giants in Hall B through May 15.",
+    ],
+    passage:
+      "The science museum opens Tuesday through Sunday from 10:00 AM to 5:00 PM. Its main Ocean Giants exhibit is displayed inside Hall B through May 15. Student tickets cost $6, and kids under 8 get in free. Visitors can also stop by on Monday mornings for a free planetarium laser show.",
+    sentences: [
+      "The science museum opens Tuesday through Sunday from 10:00 AM to 5:00 PM.",
+      "Its main Ocean Giants exhibit is displayed inside Hall B through May 15.",
+      "Student tickets cost $6, and kids under 8 get in free.",
+      "Visitors can also stop by on Monday mornings for a free planetarium laser show.",
+    ],
+    correct_sentence_index: 3,
+    prompt: "Compare the AI summary to the Source Log. Tap the sentence the AI hallucinated.",
+    why_clue: "The source log clearly states the museum is CLOSED on Mondays and mentions no planetarium laser show.",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-mars-rover",
+    rung: 1,
+    card_mode: "source_check",
+    title: "Mars Rover Brief",
+    source_log: [
+      "Rover name: RidgeRunner-4 (six aluminum wheels).",
+      "Solar battery charge lasts 6 hours per Martian afternoon.",
+      "Top driving speed on flat dust: 120 meters per hour.",
+    ],
+    passage:
+      "RidgeRunner-4 rolls across rocky terrain on six aluminum wheels. It relies on solar charging that powers the rover for 6 hours each afternoon. On flat dust, the rover drives at a top speed of 120 meters per second. Engineers use these specs to plan safe crater crossings.",
+    sentences: [
+      "RidgeRunner-4 rolls across rocky terrain on six aluminum wheels.",
+      "It relies on solar charging that powers the rover for 6 hours each afternoon.",
+      "On flat dust, the rover drives at a top speed of 120 meters per second.",
+      "Engineers use these specs to plan safe crater crossings.",
+    ],
+    correct_sentence_index: 2,
+    prompt: "Tap the sentence where the AI changed a critical unit from the Source Log.",
+    why_clue: "The AI swapped '120 meters per hour' to '120 meters per second'—a 3,600× speed hallucination!",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-owl-sheet",
+    rung: 1,
+    card_mode: "source_check",
+    title: "Barn Owl Fact Card",
+    source_log: [
+      "Barn owls hunt mainly at night using sharp hearing and quiet feathers.",
+      "Their heart-shaped white face directs faint sounds straight toward their ears.",
+      "Typical wingspan ranges from 39 to 49 inches.",
+    ],
+    passage:
+      "Barn owls swim underwater for up to ten minutes to catch river trout. Their heart-shaped white face funnels quiet sounds right to their ears. They hunt mainly at night thanks to sharp hearing and silent wing feathers. A typical adult barn owl has a wingspan between 39 and 49 inches.",
+    sentences: [
+      "Barn owls swim underwater for up to ten minutes to catch river trout.",
+      "Their heart-shaped white face funnels quiet sounds right to their ears.",
+      "They hunt mainly at night thanks to sharp hearing and silent wing feathers.",
+      "A typical adult barn owl has a wingspan between 39 and 49 inches.",
+    ],
+    correct_sentence_index: 0,
+    prompt: "Check every AI claim against the Source Log. Tap the hallucinated sentence.",
+    why_clue: "The source log says nothing about swimming underwater for ten minutes—the AI completely invented that fact.",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-bakery-order",
+    rung: 1,
+    card_mode: "source_check",
+    title: "Class Pizza Order Note",
+    source_log: [
+      "Order placed: 4 large cheese pizzas, 2 large veggie pizzas.",
+      "Delivery window: Friday 11:45 AM to Room 204.",
+      "Allergy alert: NO peanuts or tree nuts in the dessert tray.",
+    ],
+    passage:
+      "The class ordered four large cheese pizzas and two large veggie pizzas. Delivery is scheduled for Friday at 11:45 AM directly to Room 204. The dessert tray includes crunchy peanut butter cookies for everyone to share. Keep napkins beside the doorway before students line up.",
+    sentences: [
+      "The class ordered four large cheese pizzas and two large veggie pizzas.",
+      "Delivery is scheduled for Friday at 11:45 AM directly to Room 204.",
+      "The dessert tray includes crunchy peanut butter cookies for everyone to share.",
+      "Keep napkins beside the doorway before students line up.",
+    ],
+    correct_sentence_index: 2,
+    prompt: "Tap the dangerous hallucination that contradicts the allergy note in the Source Log.",
+    why_clue: "The source log explicitly says NO peanuts or tree nuts, making 'peanut butter cookies' a serious error.",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-solar-panel",
+    rung: 1,
+    card_mode: "source_check",
+    title: "School Garden Report",
+    source_log: [
+      "Raised beds planted: 3 beds of cherry tomatoes, 2 beds of basil.",
+      "Rain barrel capacity: 55 gallons (last refilled May 2).",
+      "Volunteer watering shift: Wednesdays at 3:30 PM.",
+    ],
+    passage:
+      "The school garden holds three raised beds of cherry tomatoes and two beds of basil. Its 550-gallon rain barrel was most recently refilled on May 2. Volunteers meet every Wednesday at 3:30 PM to water the sprouts. Keep the gate latched after watering finishes.",
+    sentences: [
+      "The school garden holds three raised beds of cherry tomatoes and two beds of basil.",
+      "Its 550-gallon rain barrel was most recently refilled on May 2.",
+      "Volunteers meet every Wednesday at 3:30 PM to water the sprouts.",
+      "Keep the gate latched after watering finishes.",
+    ],
+    correct_sentence_index: 1,
+    prompt: "Spot the sneaky number hallucination. Tap the sentence that does not match the Source Log.",
+    why_clue: "The AI added an extra zero, turning a 55-gallon rain barrel into a giant 550-gallon tank!",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+  {
+    node_id: "ai-hallucination-hunter",
+    card_seed: "ai-r1-library-hours",
+    rung: 1,
+    card_mode: "source_check",
+    title: "Bridge Construction Alert",
+    source_log: [
+      "Footbridge repair runs June 10 to June 14.",
+      "Bikes must dismount and walk along the west gravel detour.",
+      "City bus Route 9 keeps its normal stop outside the park gate.",
+    ],
+    passage:
+      "City bus Route 9 is keeping its normal stop right outside the park gate. Repair crews will work on the footbridge from June 10 through June 14. Cyclists should dismount and walk their bikes along the west gravel detour. Park rangers will also build a giant roller coaster across the river during repair week.",
+    sentences: [
+      "City bus Route 9 is keeping its normal stop right outside the park gate.",
+      "Repair crews will work on the footbridge from June 10 through June 14.",
+      "Cyclists should dismount and walk their bikes along the west gravel detour.",
+      "Park rangers will also build a giant roller coaster across the river during repair week.",
+    ],
+    correct_sentence_index: 3,
+    prompt: "Compare the AI alert to the Source Log. Tap the made-up sentence.",
+    why_clue: "The source log only mentions footbridge repair, a detour, and Route 9—no roller coaster exists!",
+    vocab_hints: ["verify", "source", "hallucination", "evidence", "claim"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // ai-feed-scam-radar — Rung 1 (6 cards, card_mode: "tap_sentence", idx 0..3)
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-urgency",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The 3-Minute Account Warning",
+    passage:
+      "Your school library account shows two books due next Thursday. Act in the next 3 minutes or your entire account and saved projects will be deleted forever! You can always renew books at the front desk during lunch. Ask your teacher if you need a printed reminder slip.",
+    sentences: [
+      "Your school library account shows two books due next Thursday.",
+      "Act in the next 3 minutes or your entire account and saved projects will be deleted forever!",
+      "You can always renew books at the front desk during lunch.",
+      "Ask your teacher if you need a printed reminder slip.",
+    ],
+    correct_sentence_index: 1,
+    prompt: "Tap the red-flag sentence that uses fake urgency to rush you into a mistake.",
+    why_clue: "Real schools never delete everything in 3 minutes—scammers create panic so you stop checking with an adult.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-password",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The Helper Message",
+    passage:
+      "Hi teammate, the tournament bracket updates automatically every Friday evening. Our coach posted the gym door number on the hallway whiteboard. Reply right now with your game password and the 6-digit code texted to your parent's phone so I can fix your rank. Good luck in tomorrow's practice match!",
+    sentences: [
+      "Hi teammate, the tournament bracket updates automatically every Friday evening.",
+      "Our coach posted the gym door number on the hallway whiteboard.",
+      "Reply right now with your game password and the 6-digit code texted to your parent's phone so I can fix your rank.",
+      "Good luck in tomorrow's practice match!",
+    ],
+    correct_sentence_index: 2,
+    prompt: "Tap the phishing sentence trying to steal private login secrets.",
+    why_clue: "No real helper, coach, or game moderator ever asks for your password or 6-digit login code.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-lookalike-url",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The Free Gems Link",
+    passage:
+      "Tap blockgame-free-gems-claim.net right now to unlock 50,000 bonus coins! Season 4 officially updates on the real game app next Tuesday. New map skins can be earned by finishing weekly quests. Remember to take screen breaks between matches.",
+    sentences: [
+      "Tap blockgame-free-gems-claim.net right now to unlock 50,000 bonus coins!",
+      "Season 4 officially updates on the real game app next Tuesday.",
+      "New map skins can be earned by finishing weekly quests.",
+      "Remember to take screen breaks between matches.",
+    ],
+    correct_sentence_index: 0,
+    prompt: "Tap the sentence containing a sketchy lookalike URL scam.",
+    why_clue: "Fake bonus-coin websites use hyphenated lookalike addresses to steal accounts or install bad files.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-dark-pattern",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The Guilt-Trip Pop-Up",
+    passage:
+      "A bright green button fills the screen offering a paid daily streak shield. Players can still earn stickers by reading one chapter per day. The game saves your progress automatically after every level. Tiny gray text at the bottom reads, No thanks, I want to lose all my friends' respect and stay slow forever.",
+    sentences: [
+      "A bright green button fills the screen offering a paid daily streak shield.",
+      "Players can still earn stickers by reading one chapter per day.",
+      "The game saves your progress automatically after every level.",
+      "Tiny gray text at the bottom reads, No thanks, I want to lose all my friends' respect and stay slow forever.",
+    ],
+    correct_sentence_index: 3,
+    prompt: "Tap the sentence showing a dark pattern designed to shame kids into clicking YES.",
+    why_clue: "Guilt-shaming 'No thanks' text in tiny gray print is a classic dark pattern that tries to manipulate your choice.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-impersonation",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The Mystery New Number",
+    passage:
+      "The school newsletter goes out every Monday from the verified office email. Hey, this is Principal Perez on a secret new phone—buy two gift cards and text me the back codes before recess. Students can pick up lost jackets from the cafeteria bin. Field day permission slips are due by Friday.",
+    sentences: [
+      "The school newsletter goes out every Monday from the verified office email.",
+      "Hey, this is Principal Perez on a secret new phone—buy two gift cards and text me the back codes before recess.",
+      "Students can pick up lost jackets from the cafeteria bin.",
+      "Field day permission slips are due by Friday.",
+    ],
+    correct_sentence_index: 1,
+    prompt: "Tap the impersonation scam trying to pretend to be a trusted adult.",
+    why_clue: "Scammers pretend to be a boss, teacher, or principal on a 'secret new phone' and demand untraceable gift card codes.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+  {
+    node_id: "ai-feed-scam-radar",
+    card_seed: "scam-r1-fake-prize",
+    rung: 1,
+    card_mode: "tap_sentence",
+    title: "The Surprise Console Win",
+    passage:
+      "Official contests list clear entry dates and sponsor rules up front. Check with a parent before sharing your home address on any website. Congratulations, you won a brand-new game console you never entered to win—just type a parent's credit card number to pay the $19 shipping fee! Free community giveaways never ask for surprise card payments.",
+    sentences: [
+      "Official contests list clear entry dates and sponsor rules up front.",
+      "Check with a parent before sharing your home address on any website.",
+      "Congratulations, you won a brand-new game console you never entered to win—just type a parent's credit card number to pay the $19 shipping fee!",
+      "Free community giveaways never ask for surprise card payments.",
+    ],
+    correct_sentence_index: 2,
+    prompt: "Tap the fake-prize trap disguised as a lucky giveaway.",
+    why_clue: "If you never entered a contest and must type a credit card to claim a 'free' prize, it is a scam.",
+    vocab_hints: ["scam", "phishing", "urgency", "password", "dark pattern"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // rhetoric-audience-appeals — Rung 2 (6 cards, card_mode: "audience_shift")
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-garden",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Pitching the School Garden",
+    passage:
+      "Your class wants to turn an unused grassy strip beside the cafeteria into a vegetable garden. The principal cares about safety, costs, and test scores. Your best friend cares about fun outdoor breaks and fresh snacks.",
+    sentences: [
+      "Your class wants to turn an unused grassy strip beside the cafeteria into a vegetable garden.",
+      "The principal cares about safety, costs, and test scores.",
+      "Your best friend cares about fun outdoor breaks and fresh snacks.",
+    ],
+    audience_a: "The school principal (values safety, budget, and learning — logos & ethos)",
+    audience_b: "Your best friend (values fun, teamwork, and tasty snacks — pathos)",
+    prompt: "Pitch the garden idea twice: first to Audience A, then rewrite it for Audience B.",
+    why_clue: "Strong speakers keep the same goal while switching reasons to match what each listener values most.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-dog",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Adopting a Rescue Dog",
+    passage:
+      "You want your family to adopt a calm older dog from the animal shelter. Your cautious parent worries about vet bills, daily walks, and chewed furniture. Your younger sibling dreams of a gentle buddy to play fetch with.",
+    sentences: [
+      "You want your family to adopt a calm older dog from the animal shelter.",
+      "Your cautious parent worries about vet bills, daily walks, and chewed furniture.",
+      "Your younger sibling dreams of a gentle buddy to play fetch with.",
+    ],
+    audience_a: "Your cautious parent (values responsibility, cost, and routine — logos & ethos)",
+    audience_b: "Your younger sibling (values friendship and playful feelings — pathos)",
+    prompt: "Write one short pitch for your parent, and a different pitch for your younger sibling.",
+    why_clue: "Parents respond to plans, budgets, and proven habits; younger siblings connect with warmth and companionship.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-bike-rack",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Adding Covered Bike Racks",
+    passage:
+      "Students ride to the community library in sunny and rainy weather alike, but the current racks sit out in the open. The town mayor tracks city budget and traffic relief. Local riders hate wet seats and rusty bike chains.",
+    sentences: [
+      "Students ride to the community library in sunny and rainy weather alike, but the current racks sit out in the open.",
+      "The town mayor tracks city budget and traffic relief.",
+      "Local riders hate wet seats and rusty bike chains.",
+    ],
+    audience_a: "The town mayor (values numbers, fewer cars, and smart spending — logos & ethos)",
+    audience_b: "A group of kids who bike there (values dry seats and easy rides — pathos)",
+    prompt: "Pitch covered bike racks once for the mayor and once for fellow bike riders.",
+    why_clue: "Tailoring your appeal means showing the mayor traffic/budget benefits while showing kids everyday comfort.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-quiet-zone",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Creating a Quiet Reading Corner",
+    passage:
+      "Your after-school club wants to rope off one quiet corner for reading and chess. The club director needs fewer disruptions and calm supervision. Tired classmates just want a cozy spot away from noisy hallway dodgeball.",
+    sentences: [
+      "Your after-school club wants to rope off one quiet corner for reading and chess.",
+      "The club director needs fewer disruptions and calm supervision.",
+      "Tired classmates just want a cozy spot away from noisy hallway dodgeball.",
+    ],
+    audience_a: "The club director (values order, clear rules, and focus — logos & ethos)",
+    audience_b: "A tired classmate (values comfort, calm, and feeling welcomed — pathos)",
+    prompt: "Adapt your pitch for the club director and then for a tired classmate.",
+    why_clue: "Use practical structure for leaders and vivid comfort feelings for peers.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-water-station",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Refillable Water Stations",
+    passage:
+      "You want the park league to install two cold water bottle refillers beside the soccer fields. The league treasurer counts plastic waste and yearly bottle expenses. Hot players want icy water fast between tiring halves.",
+    sentences: [
+      "You want the park league to install two cold water bottle refillers beside the soccer fields.",
+      "The league treasurer counts plastic waste and yearly bottle expenses.",
+      "Hot players want icy water fast between tiring halves.",
+    ],
+    audience_a: "The league treasurer (values long-term savings and less trash — logos)",
+    audience_b: "A thirsty soccer teammate (values energy and feeling refreshed — pathos)",
+    prompt: "Pitch the refill station once using numbers/savings and once using teammate feelings.",
+    why_clue: "Logos convinces with math and savings; pathos connects with the real experience of playing hard in the heat.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+  {
+    node_id: "rhetoric-audience-appeals",
+    card_seed: "aud-r2-science-club",
+    rung: 2,
+    card_mode: "audience_shift",
+    title: "Friday Coding & Robotics Club",
+    passage:
+      "You are starting a new Friday robotics club using recycled cardboard and simple micro-motors. A skeptical school board member wants real skill goals and fair access for beginners. Curious classmates want to know it will be fun and welcoming.",
+    sentences: [
+      "You are starting a new Friday robotics club using recycled cardboard and simple micro-motors.",
+      "A skeptical school board member wants real skill goals and fair access for beginners.",
+      "Curious classmates want to know it will be fun and welcoming.",
+    ],
+    audience_a: "A skeptical school board member (values learning proof and reliability — ethos & logos)",
+    audience_b: "A nervous fifth-grader (values belonging and excitement — pathos)",
+    prompt: "Pitch the club first to the board member, then to the fifth-grader.",
+    why_clue: "Match your credibility and facts to decision-makers, and your warmth and excitement to new members.",
+    vocab_hints: ["logos", "ethos", "pathos", "audience", "listener"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // rhetoric-debate-sparring — Rung 3 (6 cards, card_mode: "debate_spar", 0..2)
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-school-uniforms",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "School Uniforms Debate",
+    passage:
+      "Some families propose simple school polo shirts so morning routines are faster and nobody feels pressured about expensive brands. Opponents argue students express creativity and comfort through personal outfits. A compromise survey showed 70% of students liked picking their own shoes and jackets on Fridays.",
+    sentences: [
+      "Some families propose simple school polo shirts so morning routines are faster and nobody feels pressured about expensive brands.",
+      "Opponents argue students express creativity and comfort through personal outfits.",
+      "A compromise survey showed 70% of students liked picking their own shoes and jackets on Fridays.",
+    ],
+    steelman_choices: [
+      "Opponents just hate following rules and want to start fashion fights.",
+      "Opponents care that choosing personal clothes helps students stay comfortable and express who they are.",
+      "Opponents never care whether anyone sleeps late on school mornings.",
+    ],
+    correct_steelman_index: 1,
+    prompt: "Pick the fairest steelman of the opposing view, then write 2–4 sentences defending your position with evidence.",
+    why_clue: "A steelman states the OTHER side's smartest, fairest reason without exaggerating or insulting them.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-phone-lockers",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "No-Phone Hallway Rule",
+    passage:
+      "Teachers noticed buzzing phones distracted students during group labs and lunch talks. Parents still worry about reaching kids quickly during sudden pickup changes or weather alerts. The front office already relays urgent family messages to any classroom within two minutes.",
+    sentences: [
+      "Teachers noticed buzzing phones distracted students during group labs and lunch talks.",
+      "Parents still worry about reaching kids quickly during sudden pickup changes or weather alerts.",
+      "The front office already relays urgent family messages to any classroom within two minutes.",
+    ],
+    steelman_choices: [
+      "Parents want reliable, fast contact with their kids if pickup plans or emergencies suddenly change.",
+      "Parents secretly want kids playing mobile games in the middle of math tests.",
+      "Parents do not understand how school hallways work at all.",
+    ],
+    correct_steelman_index: 0,
+    prompt: "First choose the strongest steelman for parents who hesitate, then write your evidence-backed response.",
+    why_clue: "Fairly acknowledging safety and fast family contact makes your own argument far stronger and more believable.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-zoo-parks",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "Wildlife Sanctuaries vs. Wild Habitats",
+    passage:
+      "Conservation teams debate keeping injured owls and foxes inside spacious wildlife sanctuaries where kids can visit and learn. Critics worry enclosed spaces never fully match wide wild forests. Biologists note sanctuary animals often cannot survive alone after losing a wing or healing slowly.",
+    sentences: [
+      "Conservation teams debate keeping injured owls and foxes inside spacious wildlife sanctuaries where kids can visit and learn.",
+      "Critics worry enclosed spaces never fully match wide wild forests.",
+      "Biologists note sanctuary animals often cannot survive alone after losing a wing or healing slowly.",
+    ],
+    steelman_choices: [
+      "Critics do not care if hurt animals find food or stay warm.",
+      "Critics think every zoo cage should be painted bright purple.",
+      "Critics want wild animals living freely in their natural habitats whenever they can safely survive there.",
+    ],
+    correct_steelman_index: 2,
+    prompt: "Pick the steelman that represents critics at their strongest, then answer it using a clue from the passage.",
+    why_clue: "Strong debaters represent the other side with empathy ('living freely whenever safe') before adding their own evidence.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-group-grades",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "Shared Group Project Grades",
+    passage:
+      "Some teachers give one shared grade for science group posters to reward teamwork and communication. Other students point out that one hardworking partner sometimes finishes the whole board while teammates loaf. Adding a short individual reflection sheet shows exactly who completed each task.",
+    sentences: [
+      "Some teachers give one shared grade for science group posters to reward teamwork and communication.",
+      "Other students point out that one hardworking partner sometimes finishes the whole board while teammates loaf.",
+      "Adding a short individual reflection sheet shows exactly who completed each task.",
+    ],
+    steelman_choices: [
+      "Some students are just too shy to ever talk to teammates.",
+      "Fairness matters—students who do most of the real work deserve credit that reflects their effort.",
+      "Group projects only exist because teachers lost their staplers.",
+    ],
+    correct_steelman_index: 1,
+    prompt: "Select the fairest steelman for students who dislike shared grades, then defend your solution with evidence.",
+    why_clue: "Respecting the core concern (fair credit for real work) lets you propose a smart compromise like reflection sheets.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-ai-tutors",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "AI Helpers for Homework",
+    passage:
+      "Students debate whether AI chatbots should be allowed during study time. Fans love instant step-by-step hints when stuck at home after dinner. Teachers caution that copying finished answers skips the brain workout that builds lasting skill. Hint-only modes refuse to reveal final answers while guiding the next step.",
+    sentences: [
+      "Students debate whether AI chatbots should be allowed during study time.",
+      "Fans love instant step-by-step hints when stuck at home after dinner.",
+      "Teachers caution that copying finished answers skips the brain workout that builds lasting skill.",
+      "Hint-only modes refuse to reveal final answers while guiding the next step.",
+    ],
+    steelman_choices: [
+      "Teachers want students to actually wrestle with problems themselves so their memory and thinking grow stronger.",
+      "Teachers hate all computers and prefer writing on stone tablets.",
+      "Teachers think getting stuck at home is the best way to feel confident.",
+    ],
+    correct_steelman_index: 0,
+    prompt: "Pick the steelman of teachers' concern, then write your argument citing evidence from the text.",
+    why_clue: "A steelman explains the positive goal behind the objection—lasting brain growth—instead of turning teachers into villains.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+  {
+    node_id: "rhetoric-debate-sparring",
+    card_seed: "deb-r3-library-games",
+    rung: 3,
+    card_mode: "debate_spar",
+    title: "Board Games in the Quiet Library",
+    passage:
+      "Middle-grade readers asked to add a shelf of strategy board games inside the public library on Saturdays. Quiet readers worry dice rolling and cheering will interrupt people studying for big tests. Placing the game tables in the glass side room keeps noise completely separate from the reading stacks.",
+    sentences: [
+      "Middle-grade readers asked to add a shelf of strategy board games inside the public library on Saturdays.",
+      "Quiet readers worry dice rolling and cheering will interrupt people studying for big tests.",
+      "Placing the game tables in the glass side room keeps noise completely separate from the reading stacks.",
+    ],
+    steelman_choices: [
+      "Quiet readers want kids banned from having any fun on weekends.",
+      "Nobody ever actually reads books inside a library anymore.",
+      "Quiet readers need a peaceful, distraction-free room so they can concentrate on studying and reading.",
+    ],
+    correct_steelman_index: 2,
+    prompt: "Select the best steelman for quiet readers, then defend your claim using the glass side room clue.",
+    why_clue: "Naming the real need (peaceful focus) lets you answer it directly with a sound-separated room.",
+    vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
 ];
 
 export function getTrackBCard(
@@ -925,7 +1790,9 @@ export function getTrackBCard(
   prevSeed?: string,
 ): TrackBCard {
   if (cardSeed) {
-    const exact = TRACK_B_CARDS.find((card) => card.card_seed === cardSeed);
+    const exact = TRACK_B_CARDS.find(
+      (card) => card.node_id === nodeId && card.card_seed === cardSeed,
+    );
     if (exact) return exact;
   }
 

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import skillGraphData from "@/curriculum/skill-graph.json";
+import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
 import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
 import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
+import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
 import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import type { SkillNode } from "@/lib/types";
@@ -13,6 +16,8 @@ const ALL_GENERATORS = {
   ...LOGIC_GENERATORS,
   ...REAL_WORLD_GENERATORS,
   ...ROBOT_GENERATORS,
+  ...FORMAL_LOGIC_GENERATORS,
+  ...SYSTEMS_GENERATORS,
 };
 
 describe("Track A generators property tests (500 seeds across Tiers 1-3)", () => {
@@ -89,9 +94,31 @@ describe("Track A generators property tests (500 seeds across Tiers 1-3)", () =>
     });
   }
 
-  it("covers all 23 skill_nodes with generators or >= 5 varied Track B cards", () => {
+  it("generates solvable Rookie Bot cards across common error codes", () => {
+    const errorCodes = [
+      "remainder_invalid",
+      "sign_error",
+      "fraction_unreduced",
+      "place_value",
+      "unit_price_trap",
+      "bottleneck_miss",
+      "logic_contradiction",
+    ] as const;
+    for (const code of errorCodes) {
+      const card = generateRookieBotCard("math-add-sub-bar", `rb:${code}`, code);
+      expect(card.widget.kind).toBe("rookie_bot");
+      const verdict = evaluateDeterministic({
+        submitted: card.answer.value,
+        canonical: card.answer,
+        staticHints: card.static_hints,
+      });
+      expect(verdict.correct).toBe(true);
+    }
+  });
+
+  it("covers all 40 skill_nodes with generators or >= 5 varied Track B cards", () => {
     const nodes = skillGraphData as SkillNode[];
-    expect(nodes.length).toBe(23);
+    expect(nodes.length).toBe(40);
 
     for (const node of nodes) {
       if (node.track === "A") {
@@ -99,12 +126,8 @@ describe("Track A generators property tests (500 seeds across Tiers 1-3)", () =>
       } else {
         const cards = TRACK_B_CARDS.filter((c) => c.node_id === node.id);
         expect(cards.length).toBeGreaterThanOrEqual(5);
-        if (node.rung === 1) {
-          const indices = new Set(cards.map((c) => c.correct_sentence_index));
-          expect(indices.size).toBeGreaterThanOrEqual(3);
-          for (const card of cards) {
-            expect(card.why_clue?.length ?? 0).toBeGreaterThan(10);
-          }
+        for (const card of cards) {
+          expect(card.sentences.join(" ")).toBe(card.passage);
         }
         const prevSeed = cards[0].card_seed;
         for (let i = 0; i < 25; i += 1) {

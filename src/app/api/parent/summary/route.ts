@@ -3,7 +3,13 @@ import { requireParent } from "@/admin/auth";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { getCurrentMonthUtc, getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
-import { listChildProfiles, loadChildProgressMap } from "@/lib/progress-db";
+import {
+  getWeeklyGuildProgress,
+  listChildProfiles,
+  listOfflineMissions,
+  loadChildProgressMap,
+} from "@/lib/progress-db";
+import { isReviewDue } from "@/session/state-machine";
 import type { ChildProfile, ErrorCode, SkillNode } from "@/lib/types";
 
 const NODES = skillGraphData as SkillNode[];
@@ -21,6 +27,13 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   missing_claim: "Missing main claim",
   weak_reason: "Reason needs a clearer link",
   missing_evidence: "Missing clue from the story",
+  logic_converse_trap: "Mixed up if/then direction",
+  logic_inverse_trap: "Assumed opposite must be true",
+  unit_price_trap: "Picked sticker price instead of unit value",
+  ignored_constraint: "Missed a build constraint",
+  bottleneck_miss: "Missed the slowest pipeline step",
+  sunk_cost_fallacy: "Chased past cost instead of next odds",
+  critical_path_slip: "Missed a blocking task dependency",
 };
 
 function getErrorLabel(code: string): string {
@@ -94,7 +107,10 @@ export async function GET(req: NextRequest) {
           if (getLocalDateString(tz, turnDate) === todayLocal) {
             todayTurns += 1;
           }
-          if (turnDate.getTime() >= weekCutoffMs) {
+          if (
+            turnDate.getTime() >= weekCutoffMs &&
+            turn.coach_source !== "fallback"
+          ) {
             weekTurns += 1;
             if (turn.correct === true) {
               weekCorrect += 1;
@@ -128,6 +144,14 @@ export async function GET(req: NextRequest) {
       );
 
       const prerequisiteGaps = skillsProgress.filter((s) => s.gap_flag);
+      const atRiskNodes = Array.from(store.progress.entries())
+        .filter(([, state]) => isReviewDue(state))
+        .map(([node_id, state]) => ({
+          node_id,
+          title: NODE_TITLE_MAP.get(node_id) ?? node_id,
+          next_review_at: state.nextReviewAt ? state.nextReviewAt.toISOString() : null,
+          stability_days: state.stabilityDays ?? 1,
+        }));
       const masteredCount = skillsProgress.filter((s) => s.status === "mastered").length;
       const totalCents = store.llmCents + store.rubricCents;
 
@@ -160,6 +184,17 @@ export async function GET(req: NextRequest) {
         alert_80_banner: false,
         skills_progress: skillsProgress,
         prerequisite_gaps: prerequisiteGaps,
+        at_risk_nodes: atRiskNodes,
+        confidence_calibration: {
+          total_bets: 0,
+          locked_in_accuracy_pct: null,
+          honest_guessing_count: 0,
+        },
+        pending_missions: [],
+        guild_progress: {
+          completed: weekCorrect,
+          goal: 15,
+        },
         top_errors: topErrors,
         turns_count: store.turns.length,
         today_minutes: Math.round(store.activeSeconds / 60),
@@ -195,71 +230,125 @@ export async function GET(req: NextRequest) {
     const selectedChild =
       children.find((c) => c.id === requestedChildId) ?? children[0];
 
-    const [spendRes, progressMap, errorRes, sessionRes, pulseRes, dailyCapRes] =
-      await Promise.all([
-        pool.query(
-          `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
-                  llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents, alert_80_sent_at
-           FROM monthly_spend_rollups WHERE month_utc = $1`,
-          [monthUtc],
-        ),
-        loadChildProgressMap(pool, selectedChild.id),
-        pool.query<{ error_code: string; cnt: number }>(
-          `SELECT t.error_code, COUNT(*)::int AS cnt
-           FROM transcript_turns t
-           JOIN sessions s ON s.id = t.session_id
-           WHERE s.child_id = $1 AND t.error_code IS NOT NULL
-           GROUP BY t.error_code
-           ORDER BY cnt DESC LIMIT 3`,
-          [selectedChild.id],
-        ),
-        pool.query<{
-          id: string;
-          started_at: string;
-          arc_phase: string;
-          active_seconds: number;
-          status: string;
-          turns_count: number;
-          node_ids: string[];
-        }>(
-          `SELECT s.id,
-                  s.started_at,
-                  s.arc_phase,
-                  s.active_seconds,
-                  s.status,
-                  COUNT(t.id)::int AS turns_count,
-                  COALESCE(ARRAY_AGG(DISTINCT t.node_id) FILTER (WHERE t.node_id IS NOT NULL), ARRAY[]::text[]) AS node_ids
-           FROM sessions s
-           LEFT JOIN transcript_turns t ON t.session_id = s.id
-           WHERE s.child_id = $1
-           GROUP BY s.id
-           ORDER BY s.started_at DESC
-           LIMIT 5`,
-          [selectedChild.id],
-        ),
-        pool.query<{
-          total_turns: number;
-          today_turns: number;
-          week_turns: number;
-          week_correct: number;
-        }>(
-          `SELECT
-             COUNT(*)::int AS total_turns,
-             COUNT(*) FILTER (WHERE (t.created_at AT TIME ZONE $2)::date = $3::date)::int AS today_turns,
-             COUNT(*) FILTER (WHERE t.created_at >= now() - interval '7 days')::int AS week_turns,
-             COUNT(*) FILTER (WHERE t.created_at >= now() - interval '7 days' AND t.response_cache->>'correct' = 'true')::int AS week_correct
-           FROM transcript_turns t
-           JOIN sessions s ON s.id = t.session_id
-           WHERE s.child_id = $1`,
-          [selectedChild.id, tz, todayLocal],
-        ),
-        pool.query<{ used_seconds: number }>(
-          `SELECT used_seconds
-           FROM daily_caps
-           WHERE child_id = $1 AND date_local = $2`,
-          [selectedChild.id, todayLocal],
-        ),
-      ]);
+    const [
+      spendRes,
+      progressMap,
+      errorRes,
+      sessionRes,
+      pulseRes,
+      dailyCapRes,
+      calibrationRes,
+      missions,
+      guildProgress,
+    ] = await Promise.all([
+      pool.query(
+        `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
+                llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents, alert_80_sent_at
+         FROM monthly_spend_rollups WHERE month_utc = $1`,
+        [monthUtc],
+      ),
+      loadChildProgressMap(pool, selectedChild.id),
+      pool.query<{ error_code: string; cnt: number }>(
+        `SELECT t.error_code, COUNT(*)::int AS cnt
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1 AND t.error_code IS NOT NULL
+         GROUP BY t.error_code
+         ORDER BY cnt DESC LIMIT 3`,
+        [selectedChild.id],
+      ),
+      pool.query<{
+        id: string;
+        started_at: string;
+        arc_phase: string;
+        active_seconds: number;
+        status: string;
+        turns_count: number;
+        node_ids: string[];
+      }>(
+        `SELECT s.id,
+                s.started_at,
+                s.arc_phase,
+                s.active_seconds,
+                s.status,
+                COUNT(t.id)::int AS turns_count,
+                COALESCE(ARRAY_AGG(DISTINCT t.node_id) FILTER (WHERE t.node_id IS NOT NULL), ARRAY[]::text[]) AS node_ids
+         FROM sessions s
+         LEFT JOIN transcript_turns t ON t.session_id = s.id
+         WHERE s.child_id = $1
+         GROUP BY s.id
+         ORDER BY s.started_at DESC
+         LIMIT 5`,
+        [selectedChild.id],
+      ),
+      pool.query<{
+        total_turns: number;
+        today_turns: number;
+        week_turns: number;
+        week_correct: number;
+      }>(
+        `SELECT
+           COUNT(*)::int AS total_turns,
+           COUNT(*) FILTER (WHERE (t.created_at AT TIME ZONE $2)::date = $3::date)::int AS today_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+           )::int AS week_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND t.response_cache->>'correct' = 'true'
+           )::int AS week_correct
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1`,
+        [selectedChild.id, tz, todayLocal],
+      ),
+      pool.query<{ used_seconds: number }>(
+        `SELECT used_seconds
+         FROM daily_caps
+         WHERE child_id = $1 AND date_local = $2`,
+        [selectedChild.id, todayLocal],
+      ),
+      pool.query<{
+        total_bets: number;
+        locked_in_total: number;
+        locked_in_correct: number;
+        honest_guessing_count: number;
+      }>(
+        `SELECT
+           COUNT(*) FILTER (
+             WHERE t.confidence IS NOT NULL
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+           )::int AS total_bets,
+           COUNT(*) FILTER (
+             WHERE t.confidence = 3
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+           )::int AS locked_in_total,
+           COUNT(*) FILTER (
+             WHERE t.confidence = 3
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND t.response_cache->>'correct' = 'true'
+           )::int AS locked_in_correct,
+           COUNT(*) FILTER (
+             WHERE t.confidence = 1
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND t.response_cache->>'correct' = 'false'
+           )::int AS honest_guessing_count
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1`,
+        [selectedChild.id],
+      ),
+      listOfflineMissions(pool, selectedChild.id),
+      getWeeklyGuildProgress(pool),
+    ]);
 
     const skillsProgress = Array.from(progressMap.entries()).map(
       ([node_id, state]) => ({
@@ -276,7 +365,33 @@ export async function GET(req: NextRequest) {
       }),
     );
     const prerequisiteGaps = skillsProgress.filter((s) => s.gap_flag);
+    const atRiskNodes = Array.from(progressMap.entries())
+      .filter(([, state]) => isReviewDue(state))
+      .map(([node_id, state]) => ({
+        node_id,
+        title: NODE_TITLE_MAP.get(node_id) ?? node_id,
+        next_review_at: state.nextReviewAt ? state.nextReviewAt.toISOString() : null,
+        stability_days: state.stabilityDays ?? 1,
+      }));
     const masteredCount = skillsProgress.filter((s) => s.status === "mastered").length;
+
+    const calRow = calibrationRes.rows[0] ?? {
+      total_bets: 0,
+      locked_in_total: 0,
+      locked_in_correct: 0,
+      honest_guessing_count: 0,
+    };
+    const confidenceCalibration = {
+      total_bets: calRow.total_bets,
+      locked_in_accuracy_pct:
+        calRow.locked_in_total > 0
+          ? Math.round((calRow.locked_in_correct / calRow.locked_in_total) * 100)
+          : null,
+      honest_guessing_count: calRow.honest_guessing_count,
+    };
+    const pendingMissions = missions.filter(
+      (m) => m.status === "claimed" || m.status === "pending",
+    );
 
     const topErrors = errorRes.rows.map((row) => ({
       error_code: row.error_code,
@@ -342,6 +457,10 @@ export async function GET(req: NextRequest) {
       alert_80_banner: Boolean(spend.alert_80_sent_at),
       skills_progress: skillsProgress,
       prerequisite_gaps: prerequisiteGaps,
+      at_risk_nodes: atRiskNodes,
+      confidence_calibration: confidenceCalibration,
+      pending_missions: pendingMissions,
+      guild_progress: guildProgress,
       top_errors: topErrors,
       recent_sessions: recentSessions,
       offline_prompt: buildOfflinePrompt({

@@ -34,6 +34,7 @@ const ITEM_TRIOS: Array<[string, string, string]> = [
 ];
 
 export function generateLogicGrid2x2(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
+  void _tier;
   const rng = createRng(cardSeed);
   const scouts = [...SCOUT_PAIRS[randInt(rng, 0, SCOUT_PAIRS.length - 1)]];
   const gear = [...GEAR_PAIRS[randInt(rng, 0, GEAR_PAIRS.length - 1)]];
@@ -193,6 +194,7 @@ export function generateLogicSequence(cardSeed: string, tier: 1 | 2 | 3 = 1): Ge
 }
 
 export function generateLogicGrid3x3(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
+  void _tier;
   const rng = createRng(cardSeed);
   const names = [...GUILD_TRIOS[randInt(rng, 0, GUILD_TRIOS.length - 1)]];
   const items = [...ITEM_TRIOS[randInt(rng, 0, ITEM_TRIOS.length - 1)]];

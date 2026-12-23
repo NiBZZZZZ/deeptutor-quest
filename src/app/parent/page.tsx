@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AVATAR_OPTIONS, THEME_LIST, THEMES } from "@/curriculum/themes";
-import type { ChildProfile, ThemeId } from "@/lib/types";
+import type { AgeBand, ChildProfile, ThemeId } from "@/lib/types";
 import { getRankForXp } from "@/session/ranks";
 
 type DashboardTab = "pulse" | "settings";
@@ -39,6 +39,28 @@ interface SummaryResponse {
     gap_flag: boolean;
   }>;
   prerequisite_gaps: Array<{ node_id: string; title?: string }>;
+  at_risk_nodes?: Array<{
+    node_id: string;
+    title: string;
+    next_review_at?: string | null;
+    stability_days?: number;
+  }>;
+  confidence_calibration?: {
+    total_bets: number;
+    locked_in_accuracy_pct: number | null;
+    honest_guessing_count: number;
+  };
+  pending_missions?: Array<{
+    id: string;
+    prompt: string;
+    status: "pending" | "claimed" | "approved";
+    child_note?: string | null;
+    created_at?: string;
+  }>;
+  guild_progress?: {
+    completed: number;
+    goal: number;
+  };
   top_errors: Array<{ error_code: string; label?: string; cnt: number }>;
   recent_sessions: Array<{
     id: string;
@@ -124,13 +146,17 @@ export default function ParentDashboardPage() {
   const [newKidName, setNewKidName] = useState("");
   const [newKidAvatar, setNewKidAvatar] = useState<string>(AVATAR_OPTIONS[1] ?? "🐺");
   const [newKidTheme, setNewKidTheme] = useState<ThemeId>("space_mechs");
+  const [newKidAgeBand, setNewKidAgeBand] = useState<AgeBand>("7-8");
   const [newKidPin, setNewKidPin] = useState("");
 
   // Edit Selected Kid form
   const [editAvatar, setEditAvatar] = useState<string>(AVATAR_OPTIONS[0] ?? "🦊");
   const [editTheme, setEditTheme] = useState<ThemeId>("anime_guild");
+  const [editAgeBand, setEditAgeBand] = useState<AgeBand>("7-8");
   const [editMsg, setEditMsg] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [approvingMissionId, setApprovingMissionId] = useState<string | null>(null);
+  const [missionMsg, setMissionMsg] = useState<string | null>(null);
 
   async function loadDashboard(childId?: string | null) {
     const query = childId ? `?child_id=${encodeURIComponent(childId)}` : "";
@@ -151,6 +177,7 @@ export default function ParentDashboardPage() {
     if (profile) {
       setEditAvatar(profile.avatar);
       setEditTheme(profile.theme);
+      setEditAgeBand(profile.age_band ?? "7-8");
     }
 
     const capsQuery = activeId ? `?child_id=${encodeURIComponent(activeId)}` : "";
@@ -194,6 +221,7 @@ export default function ParentDashboardPage() {
         display_name: newKidName.trim(),
         avatar: newKidAvatar,
         theme: newKidTheme,
+        age_band: newKidAgeBand,
         pin: newKidPin,
       }),
     });
@@ -205,8 +233,30 @@ export default function ParentDashboardPage() {
     setShowAddKid(false);
     setNewKidName("");
     setNewKidPin("");
+    setNewKidAgeBand("7-8");
     setAdminMsg(`Added ${data.child.display_name}!`);
     await loadDashboard(data.child.id);
+  }
+
+  async function handleApproveMission(missionId: string) {
+    setMissionMsg(null);
+    setApprovingMissionId(missionId);
+    try {
+      const res = await fetch("/api/missions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "approve_mission", mission_id: missionId }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setMissionMsg(data.error ?? "Could not approve mission.");
+        return;
+      }
+      setMissionMsg("Field mission approved (+25 XP awarded)!");
+      await loadDashboard(selectedChildId);
+    } finally {
+      setApprovingMissionId(null);
+    }
   }
 
   async function handleUpdateSelectedKid() {
@@ -221,6 +271,7 @@ export default function ParentDashboardPage() {
           child_id: selectedChildId,
           avatar: editAvatar,
           theme: editTheme,
+          age_band: editAgeBand,
         }),
       });
       const data = (await res.json()) as { child?: ChildProfile; error?: string };
@@ -228,7 +279,7 @@ export default function ParentDashboardPage() {
         setEditMsg(data.error ?? "Could not update profile.");
         return;
       }
-      setEditMsg(`Updated ${data.child.display_name}'s avatar and story theme!`);
+      setEditMsg(`Updated ${data.child.display_name}'s avatar, theme, and age band!`);
       await loadDashboard(data.child.id);
     } finally {
       setSavingProfile(false);
@@ -345,8 +396,16 @@ export default function ParentDashboardPage() {
   const gapCount = summary?.prerequisite_gaps.length ?? 0;
   const activeProfile =
     summary?.child_profile ?? children.find((c) => c.id === selectedChildId) ?? null;
-  const activeRank = activeProfile ? getRankForXp(activeProfile.xp) : null;
+  const activeRank = activeProfile
+    ? getRankForXp(activeProfile.xp, activeProfile.theme)
+    : null;
   const topErrors = summary?.top_errors ?? [];
+  const atRiskNodes = summary?.at_risk_nodes ?? [];
+  const calibration = summary?.confidence_calibration;
+  const pendingMissions = summary?.pending_missions ?? [];
+  const guildCompleted = summary?.guild_progress?.completed ?? 0;
+  const guildGoal = summary?.guild_progress?.goal ?? 15;
+  const guildPct = Math.min(100, Math.round((guildCompleted / Math.max(1, guildGoal)) * 100));
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6">
@@ -360,7 +419,7 @@ export default function ParentDashboardPage() {
         <div className="flex items-center gap-2">
           <Link
             href="/"
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
             Home
           </Link>
@@ -368,7 +427,7 @@ export default function ParentDashboardPage() {
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
               Sign Out
             </button>
@@ -391,7 +450,7 @@ export default function ParentDashboardPage() {
                   setCapsMsg(null);
                   void loadDashboard(child.id);
                 }}
-                className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-bold transition ${
+                className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-bold transition ${
                   active
                     ? "border-indigo-600 bg-indigo-600 text-white"
                     : "border-slate-200 bg-slate-50 text-slate-800 hover:border-indigo-300"
@@ -421,7 +480,7 @@ export default function ParentDashboardPage() {
         <button
           type="button"
           onClick={() => setActiveTab("pulse")}
-          className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+          className={`min-h-11 border-b-2 px-4 py-2.5 text-sm font-bold transition ${
             activeTab === "pulse"
               ? "border-indigo-600 text-indigo-700"
               : "border-transparent text-slate-600 hover:text-slate-900"
@@ -432,7 +491,7 @@ export default function ParentDashboardPage() {
         <button
           type="button"
           onClick={() => setActiveTab("settings")}
-          className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+          className={`min-h-11 border-b-2 px-4 py-2.5 text-sm font-bold transition ${
             activeTab === "settings"
               ? "border-indigo-600 text-indigo-700"
               : "border-transparent text-slate-600 hover:text-slate-900"
@@ -519,6 +578,115 @@ export default function ParentDashboardPage() {
                 "Ask which quest looks most exciting to try next and what they want to solve first."}
             </p>
           </section>
+
+          {/* Learning Pulse Highlights: Guild Goal, Shields Due, Confidence & Field Missions */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">
+                  Family Guild Goal
+                </h2>
+                <span className="text-xs font-bold text-indigo-700">
+                  {guildCompleted} / {guildGoal}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-indigo-600 transition-all"
+                  style={{ width: `${guildPct}%` }}
+                />
+              </div>
+              <p className="text-xs text-slate-500">
+                {guildCompleted >= guildGoal
+                  ? "Weekly family goal unlocked!"
+                  : "Weekly clean solves across all kids in the family guild."}
+              </p>
+
+              <div className="border-t border-slate-100 pt-3">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Confidence Calibration
+                </h3>
+                {calibration && calibration.total_bets > 0 ? (
+                  <p className="mt-1 text-xs text-slate-700">
+                    {calibration.locked_in_accuracy_pct !== null
+                      ? `Locked-In accuracy: ${calibration.locked_in_accuracy_pct}%`
+                      : `${calibration.total_bets} confidence checks logged`}
+                    {" · "}
+                    Honest guesses caught: <strong>{calibration.honest_guessing_count}</strong>
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Confidence checks will appear after their next quest turns.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="space-y-2">
+                <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">
+                  Shields Due for Review ({atRiskNodes.length})
+                </h2>
+                {atRiskNodes.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {atRiskNodes.map((item) => (
+                      <span
+                        key={item.node_id}
+                        className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900"
+                      >
+                        {item.title}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    All mastered shields are strong right now.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2 border-t border-slate-100 pt-3">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Field Missions ({pendingMissions.length})
+                </h3>
+                {missionMsg && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800">
+                    {missionMsg}
+                  </p>
+                )}
+                {pendingMissions.length > 0 ? (
+                  <ul className="space-y-2">
+                    {pendingMissions.map((m) => (
+                      <li
+                        key={m.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-900">{m.prompt}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {m.status === "claimed" ? "Claimed by kid" : "Pending"}
+                            {m.child_note ? ` · "${m.child_note}"` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={approvingMissionId === m.id}
+                          onClick={() => void handleApproveMission(m.id)}
+                          className="min-h-11 shrink-0 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {approvingMissionId === m.id ? "Saving..." : "Approve"}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    No field missions waiting for approval.
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
 
           {/* Skills in Progress & Where They Got Stuck */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -647,7 +815,7 @@ export default function ParentDashboardPage() {
                     </div>
                     <Link
                       href={`/parent/transcripts/${encodeURIComponent(s.id)}`}
-                      className="shrink-0 font-semibold text-indigo-600 hover:underline"
+                      className="inline-flex min-h-11 shrink-0 items-center font-semibold text-indigo-600 hover:underline"
                     >
                       View transcript →
                     </Link>
@@ -677,7 +845,7 @@ export default function ParentDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setShowAddKid((v) => !v)}
-                    className="rounded-full border border-dashed border-indigo-400 bg-indigo-50 px-4 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+                    className="min-h-11 rounded-full border border-dashed border-indigo-400 bg-indigo-50 px-4 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
                   >
                     {showAddKid ? "Cancel Add Kid" : "+ Add Kid"}
                   </button>
@@ -704,7 +872,7 @@ export default function ParentDashboardPage() {
                           key={emoji}
                           type="button"
                           onClick={() => setEditAvatar(emoji)}
-                          className={`h-10 w-10 rounded-xl border text-xl ${
+                          className={`h-11 w-11 rounded-xl border text-xl ${
                             editAvatar === emoji
                               ? "border-indigo-600 bg-indigo-50 ring-2 ring-indigo-300"
                               : "border-slate-200 bg-white hover:bg-slate-50"
@@ -724,7 +892,7 @@ export default function ParentDashboardPage() {
                           key={t.id}
                           type="button"
                           onClick={() => setEditTheme(t.id)}
-                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
                             editTheme === t.id
                               ? "border-indigo-600 bg-indigo-600 text-white"
                               : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -736,13 +904,33 @@ export default function ParentDashboardPage() {
                     </div>
                   </div>
 
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-slate-700">Age Band</span>
+                    <div className="flex flex-wrap gap-2">
+                      {(["7-8", "9-11"] as const).map((band) => (
+                        <button
+                          key={band}
+                          type="button"
+                          onClick={() => setEditAgeBand(band)}
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                            editAgeBand === band
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          Ages {band}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     disabled={savingProfile}
                     onClick={() => void handleUpdateSelectedKid()}
-                    className="min-h-10 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+                    className="min-h-11 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
                   >
-                    {savingProfile ? "Saving..." : "Save Avatar & Theme"}
+                    {savingProfile ? "Saving..." : "Save Profile Settings"}
                   </button>
                 </>
               )}
@@ -760,7 +948,7 @@ export default function ParentDashboardPage() {
                         value={newKidName}
                         onChange={(e) => setNewKidName(e.target.value)}
                         placeholder="e.g. Maya"
-                        className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
                       />
                     </label>
                     <label className="block space-y-1">
@@ -774,7 +962,7 @@ export default function ParentDashboardPage() {
                           setNewKidPin(e.target.value.replace(/\D/g, "").slice(0, 4))
                         }
                         placeholder="e.g. 5678"
-                        className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm tracking-widest"
+                        className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-base tracking-widest"
                       />
                     </label>
                   </div>
@@ -787,7 +975,7 @@ export default function ParentDashboardPage() {
                           key={emoji}
                           type="button"
                           onClick={() => setNewKidAvatar(emoji)}
-                          className={`h-10 w-10 rounded-xl border text-xl ${
+                          className={`h-11 w-11 rounded-xl border text-xl ${
                             newKidAvatar === emoji
                               ? "border-indigo-600 bg-white ring-2 ring-indigo-300"
                               : "border-slate-200 bg-white hover:bg-slate-50"
@@ -807,7 +995,7 @@ export default function ParentDashboardPage() {
                           key={t.id}
                           type="button"
                           onClick={() => setNewKidTheme(t.id)}
-                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
                             newKidTheme === t.id
                               ? "border-indigo-600 bg-indigo-600 text-white"
                               : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -819,10 +1007,30 @@ export default function ParentDashboardPage() {
                     </div>
                   </div>
 
+                  <div className="space-y-1">
+                    <span className="text-xs font-semibold text-slate-700">Age Band</span>
+                    <div className="flex flex-wrap gap-2">
+                      {(["7-8", "9-11"] as const).map((band) => (
+                        <button
+                          key={band}
+                          type="button"
+                          onClick={() => setNewKidAgeBand(band)}
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                            newKidAgeBand === band
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          Ages {band}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => void handleAddKid()}
-                    className="min-h-10 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
+                    className="min-h-11 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
                   >
                     Create Kid Profile
                   </button>
@@ -855,12 +1063,12 @@ export default function ParentDashboardPage() {
                       value={deviceLabel}
                       onChange={(e) => setDeviceLabel(e.target.value)}
                       placeholder="Family iPad"
-                      className="min-h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                      className="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-base"
                     />
                     <button
                       type="button"
                       onClick={() => void handlePairThisDevice()}
-                      className="min-h-10 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
+                      className="min-h-11 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
                     >
                       Pair &amp; Switch
                     </button>
@@ -884,12 +1092,12 @@ export default function ParentDashboardPage() {
                         setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))
                       }
                       placeholder="e.g. 2468"
-                      className="min-h-10 w-32 rounded-xl border border-slate-300 bg-white px-3 text-center font-mono text-sm tracking-widest"
+                      className="min-h-11 w-32 rounded-xl border border-slate-300 bg-white px-3 text-center font-mono text-base tracking-widest"
                     />
                     <button
                       type="button"
                       onClick={() => void handleSavePin()}
-                      className="min-h-10 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                      className="min-h-11 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100"
                     >
                       Save PIN
                     </button>
@@ -918,7 +1126,7 @@ export default function ParentDashboardPage() {
                           <button
                             type="button"
                             onClick={() => void handleRevokeDevice(d.id)}
-                            className="text-xs font-semibold text-rose-600 hover:underline"
+                            className="min-h-11 px-2 text-xs font-semibold text-rose-600 hover:underline"
                           >
                             Revoke
                           </button>
@@ -958,7 +1166,7 @@ export default function ParentDashboardPage() {
                   max={120}
                   value={maxMinutes}
                   onChange={(e) => setMaxMinutes(Number(e.target.value))}
-                  className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
                 />
               </label>
               <label className="block space-y-1">
@@ -971,14 +1179,14 @@ export default function ParentDashboardPage() {
                   max={100}
                   value={capDollarsInput}
                   onChange={(e) => setCapDollarsInput(e.target.value)}
-                  className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
                 />
               </label>
             </div>
             <button
               type="button"
               onClick={() => void handleSaveCaps()}
-              className="min-h-10 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
+              className="min-h-11 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
             >
               Save Caps
             </button>

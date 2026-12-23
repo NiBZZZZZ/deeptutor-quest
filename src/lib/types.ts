@@ -12,6 +12,13 @@ export const ErrorCodeSchema = z.enum([
   "missing_claim",
   "weak_reason",
   "missing_evidence",
+  "logic_converse_trap",
+  "logic_inverse_trap",
+  "unit_price_trap",
+  "ignored_constraint",
+  "bottleneck_miss",
+  "sunk_cost_fallacy",
+  "critical_path_slip",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -20,6 +27,7 @@ export type SkillStatus = "attempted" | "practicing" | "mastered";
 export type SpendBucket = "llm" | "stt" | "rubric";
 export type InputMode = "text" | "stt_batch" | "stt_browser";
 export type ThemeId = "anime_guild" | "space_mechs" | "animal_rescue" | "sports";
+export type AgeBand = "7-8" | "9-11";
 
 export interface ChildProfile {
   id: string;
@@ -28,6 +36,7 @@ export interface ChildProfile {
   theme: ThemeId;
   xp: number;
   placement_completed: boolean;
+  age_band?: AgeBand;
 }
 
 export interface SkillNode {
@@ -65,6 +74,9 @@ export const TrackBRubricResultSchema = z.object({
   has_claim: z.boolean(),
   reason_supports_claim: z.boolean(),
   cites_specific_detail: z.boolean(),
+  addresses_opposing_concern: z.boolean().optional(),
+  matches_audience: z.boolean().optional(),
+  names_source_flaw: z.boolean().optional(),
   coach_hint: z.string().max(600).nullable(),
 });
 export type TrackBRubricResult = z.infer<typeof TrackBRubricResultSchema>;
@@ -111,7 +123,14 @@ export type WidgetPayload =
     }
   | {
       kind: "real_world_card";
-      variant: "money" | "time" | "bar_chart";
+      variant:
+        | "money"
+        | "time"
+        | "bar_chart"
+        | "deal_compare"
+        | "growth_race"
+        | "sneaky_chart"
+        | "feed_sim";
       title: string;
       items?: Array<{ label: string; value: string }>;
       chart_bars?: Array<{ label: string; value: number; color?: string }>;
@@ -120,6 +139,90 @@ export type WidgetPayload =
       target_time?: string;
       duration_minutes?: number;
       unknown_slot?: "duration" | "end" | "remaining";
+      baseline_min?: number;
+      true_min?: number;
+      offers?: Array<{
+        id: string;
+        title: string;
+        sticker?: string;
+        price: string;
+        quantity: string;
+        footnote?: string;
+      }>;
+      tracks?: Array<{ label: string; values: Array<number | string> }>;
+      choices?: string[];
+      feed_history?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "rule_cards";
+      rule_text: string;
+      mode: "counterexample" | "deduce" | "wason";
+      cards: Array<{ id: string; label: string; badge: string; sub?: string }>;
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "truth_island";
+      characters: Array<{ id: string; name: string; quote: string }>;
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "venn_logic";
+      left_label: string;
+      right_label: string;
+      rules: string[];
+      target_item?: string;
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "pipeline_flow";
+      stages: Array<{ id: string; label: string; rate: number; unit: string }>;
+      incoming_rate?: number;
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "odds_compare";
+      option_a: { label: string; detail: string };
+      option_b: { label: string; detail: string };
+      target_floor?: number;
+      sunk_cost_note?: string;
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "constraint_forge";
+      max_cost: number;
+      max_weight: number;
+      min_power: number;
+      slots: Array<{
+        slot_name: string;
+        options: Array<{
+          code: string;
+          label: string;
+          cost: number;
+          weight: number;
+          power: number;
+        }>;
+      }>;
+      prompt: string;
+    }
+  | {
+      kind: "task_dag";
+      tasks: Array<{ id: string; label: string; mins: number; deps: string[] }>;
+      delayed_task_id?: string;
+      delay_mins?: number;
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "rookie_bot";
+      problem_prompt: string;
+      rookie_steps: Array<{ step_num: number; text: string }>;
+      choices: string[];
       prompt: string;
     };
 
@@ -157,6 +260,21 @@ export interface TrackBCard {
   prompt: string;
   correct_sentence_index?: number;
   why_clue?: string;
+  card_mode?:
+    | "tap_sentence"
+    | "stamp_sort"
+    | "weasel_xray"
+    | "source_check"
+    | "debate_spar"
+    | "audience_shift";
+  source_log?: string[];
+  statements?: Array<{ text: string; expected: "FACT" | "INFERENCE" | "OPINION" }>;
+  steelman_choices?: string[];
+  correct_steelman_index?: number;
+  weasel_options?: string[];
+  correct_weasel_index?: number;
+  audience_a?: string;
+  audience_b?: string;
   vocab_hints: string[];
 }
 
@@ -169,6 +287,13 @@ export const TutorTurnRequestSchema = z.object({
   input_mode: z.enum(["text", "stt_batch", "stt_browser"]),
   hint_count: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0),
   is_boss_attempt: z.boolean().optional(),
+  boss_shield_index: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  boss_target_node_id: z.string().min(1).optional(),
+  confidence: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  reflection_tag: z.string().max(60).optional(),
+  card_mode: z.enum(["solve", "teach_rookie", "recharge"]).optional(),
+  debate_round: z.union([z.literal(1), z.literal(2)]).optional(),
+  prior_objection: z.string().max(600).optional(),
   request_hint: z.boolean().optional(),
 });
 export type TutorTurnRequest = z.infer<typeof TutorTurnRequestSchema>;

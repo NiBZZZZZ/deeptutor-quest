@@ -6,6 +6,7 @@ import { getDefaultNodeProgress, getDevStore, isDevMemoryMode, serializeQuestMap
 import { loadChildProgressMap } from "@/lib/progress-db";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import type { SkillNode } from "@/lib/types";
+import { pickNextRecommendedNode } from "@/session/conductor";
 import { buildQuestMapView } from "@/session/quest-map";
 import { computeArcPhase } from "@/session/state-machine";
 
@@ -28,13 +29,23 @@ export async function POST() {
     if (isDevMemoryMode()) {
       const store = getDevStore();
       void getDefaultNodeProgress;
+      const arcPhase = computeArcPhase(store.activeSeconds, maxMinutes);
+      const rec = pickNextRecommendedNode({
+        arcPhase,
+        nodes: NODES,
+        progressMap: store.progress,
+      });
       return NextResponse.json({
         session_id: store.sessionId,
-        arc_phase: computeArcPhase(store.activeSeconds, maxMinutes),
+        arc_phase: arcPhase,
         active_seconds: store.activeSeconds,
         max_minutes: maxMinutes,
         turns_count: store.turns.length,
         quest_map: serializeQuestMap(store),
+        recommended_node_id: rec.nodeId,
+        recommended_mode: rec.mode,
+        recommended_reason: rec.reason,
+        is_diagnostic_probe: rec.isDiagnosticProbe,
         dev_memory_mode: true,
       });
     }
@@ -75,12 +86,21 @@ export async function POST() {
     if (existing.rowCount && existing.rowCount > 0) {
       const row = existing.rows[0];
       const arcPhase = computeArcPhase(row.active_seconds, cap.maxMinutes);
+      const rec = pickNextRecommendedNode({
+        arcPhase,
+        nodes: NODES,
+        progressMap,
+      });
       return NextResponse.json({
         session_id: row.id,
         arc_phase: arcPhase,
         active_seconds: row.active_seconds,
         max_minutes: cap.maxMinutes,
         quest_map: questMap,
+        recommended_node_id: rec.nodeId,
+        recommended_mode: rec.mode,
+        recommended_reason: rec.reason,
+        is_diagnostic_probe: rec.isDiagnosticProbe,
       });
     }
 
@@ -91,12 +111,22 @@ export async function POST() {
       [childId],
     );
 
+    const rec = pickNextRecommendedNode({
+      arcPhase: "warmup",
+      nodes: NODES,
+      progressMap,
+    });
+
     return NextResponse.json({
       session_id: created.rows[0].id,
       arc_phase: "warmup",
       active_seconds: 0,
       max_minutes: cap.maxMinutes,
       quest_map: questMap,
+      recommended_node_id: rec.nodeId,
+      recommended_mode: rec.mode,
+      recommended_reason: rec.reason,
+      is_diagnostic_probe: rec.isDiagnosticProbe,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";

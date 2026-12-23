@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { WidgetPayload } from "@/lib/types";
 
 type NumberLinePayload = Extract<WidgetPayload, { kind: "number_line_bar" }>;
@@ -50,6 +51,15 @@ function computeNormalizedWidths(segments: number[], usableWidth: number): numbe
 }
 
 export function NumberLineBarModel({ widget }: { widget: NumberLinePayload }) {
+  const [showHops, setShowHops] = useState(false);
+  const [frogPos, setFrogPos] = useState(widget.min);
+  const [hopLog, setHopLog] = useState<number[]>([]);
+
+  useEffect(() => {
+    setFrogPos(widget.min);
+    setHopLog([]);
+  }, [widget.min, widget.max, widget.prompt]);
+
   if (widget.sequence_labels && widget.sequence_labels.length > 0) {
     return (
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -87,6 +97,20 @@ export function NumberLineBarModel({ widget }: { widget: NumberLinePayload }) {
 
   const usableWidth = 368;
   const widths = computeNormalizedWidths(widget.segments, usableWidth);
+  const range = widget.max - widget.min;
+  const canPlotFrog =
+    showHops && !widget.hide_max_label && range > 0 && frogPos >= widget.min && frogPos <= widget.max;
+  const frogX = canPlotFrog ? 16 + ((frogPos - widget.min) / range) * usableWidth : null;
+
+  function hop(delta: number) {
+    setFrogPos((prev) => prev + delta);
+    setHopLog((prev) => [...prev.slice(-7), delta]);
+  }
+
+  function resetHops() {
+    setFrogPos(widget.min);
+    setHopLog([]);
+  }
 
   return (
     <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -131,6 +155,14 @@ export function NumberLineBarModel({ widget }: { widget: NumberLinePayload }) {
         })()}
         {/* Baseline number line */}
         <line x1={16} y1={68} x2={384} y2={68} stroke="#64748b" strokeWidth={2} />
+        {frogX !== null && (
+          <g>
+            <circle cx={frogX} cy={68} r={7} fill="#10b981" stroke="#065f46" strokeWidth={2} />
+            <text x={frogX} y={63} textAnchor="middle" fontSize="10" fontWeight="800" fill="#065f46">
+              {frogPos}
+            </text>
+          </g>
+        )}
         <text x={16} y={86} fontSize="12" fill="#334155">
           {widget.min}
         </text>
@@ -138,6 +170,60 @@ export function NumberLineBarModel({ widget }: { widget: NumberLinePayload }) {
           {widget.hide_max_label ? "?" : widget.max}
         </text>
       </svg>
+
+      {/* Collapsible Frog Hops helper */}
+      <div className="space-y-2 border-t border-slate-100 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowHops((prev) => !prev)}
+            aria-expanded={showHops}
+            className="min-h-11 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          >
+            🐸 Frog Hops {showHops ? "▾" : "▸"}
+          </button>
+          {showHops && (
+            <span className="rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-extrabold tabular-nums text-emerald-900">
+              Position: {frogPos}
+            </span>
+          )}
+        </div>
+
+        {showHops && (
+          <div className="space-y-2 rounded-xl bg-slate-50 p-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {[1, 5, 10].map((stepVal) => (
+                <button
+                  key={stepVal}
+                  type="button"
+                  onClick={() => hop(stepVal)}
+                  className="min-h-11 min-w-12 rounded-xl border border-indigo-300 bg-white px-3 text-xs font-extrabold text-indigo-900 shadow-xs transition hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  +{stepVal}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={resetHops}
+                className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+              >
+                Reset
+              </button>
+            </div>
+            {hopLog.length > 0 && (
+              <p className="text-[11px] font-medium tabular-nums text-slate-500">
+                Recent hops: {widget.min}{" "}
+                {hopLog.map((d, i) => (
+                  <span key={`${i}-${d}`} className="font-bold text-emerald-700">
+                    +{d}{" "}
+                  </span>
+                ))}
+                = <span className="font-extrabold text-slate-800">{frogPos}</span>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

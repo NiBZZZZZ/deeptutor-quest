@@ -22,6 +22,13 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   missing_claim: "Missing main claim",
   weak_reason: "Reason needs a clearer link",
   missing_evidence: "Missing clue from the story",
+  logic_converse_trap: "Reversed an if/then rule",
+  logic_inverse_trap: "Assumed 'not P' means 'not Q'",
+  unit_price_trap: "Compared total instead of unit price",
+  ignored_constraint: "Missed a build limit",
+  bottleneck_miss: "Upgraded a non-bottleneck station",
+  sunk_cost_fallacy: "Chased past losses",
+  critical_path_slip: "Summed parallel tasks linearly",
 };
 
 function getErrorLabel(code: string): string {

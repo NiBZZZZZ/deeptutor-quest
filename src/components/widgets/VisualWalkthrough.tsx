@@ -1,18 +1,37 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 export function VisualWalkthrough({
   canonicalAnswer,
   steps,
   fallbackReply,
+  requireCheck = false,
+  onCheckComplete,
 }: {
   canonicalAnswer?: string;
   steps?: string[];
   fallbackReply?: string;
+  requireCheck?: boolean;
+  onCheckComplete?: () => void;
 }) {
   const hasSteps = Boolean(steps && steps.length > 0);
   const hasAnswer = Boolean(canonicalAnswer && canonicalAnswer.trim().length > 0);
+  const [checkedStep, setCheckedStep] = useState<number | null>(null);
+
+  const resetKey = `${canonicalAnswer ?? ""}|${steps?.join("||") ?? ""}|${requireCheck}`;
+  useEffect(() => {
+    setCheckedStep(null);
+  }, [resetKey]);
 
   if (!hasSteps && !hasAnswer && !fallbackReply) return null;
+
+  const needsCheck = requireCheck && hasSteps && checkedStep === null;
+
+  function handleSelectStep(idx: number) {
+    setCheckedStep(idx);
+    onCheckComplete?.();
+  }
 
   return (
     <div
@@ -34,17 +53,28 @@ export function VisualWalkthrough({
 
       {hasSteps ? (
         <ol className="space-y-2">
-          {steps!.map((step, idx) => (
-            <li
-              key={`${idx}-${step}`}
-              className="flex items-start gap-2.5 rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm text-slate-800 shadow-xs"
-            >
-              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
-                {idx + 1}
-              </span>
-              <span className="leading-relaxed">{step}</span>
-            </li>
-          ))}
+          {steps!.map((step, idx) => {
+            const isPicked = checkedStep === idx;
+            return (
+              <li
+                key={`${idx}-${step}`}
+                className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-sm shadow-xs transition ${
+                  isPicked
+                    ? "border-emerald-300 bg-emerald-50/90 text-emerald-950"
+                    : "border-white/80 bg-white/80 text-slate-800"
+                }`}
+              >
+                <span
+                  className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${
+                    isPicked ? "bg-emerald-600" : "bg-indigo-600"
+                  }`}
+                >
+                  {idx + 1}
+                </span>
+                <span className="leading-relaxed">{step}</span>
+              </li>
+            );
+          })}
         </ol>
       ) : (
         fallbackReply && (
@@ -54,12 +84,40 @@ export function VisualWalkthrough({
         )
       )}
 
-      {hasAnswer && (
+      {needsCheck && (
+        <div className="space-y-2 rounded-xl border border-indigo-200 bg-white/90 p-3">
+          <p className="text-xs font-bold text-indigo-900">
+            Got it — let me check the key step:
+          </p>
+          <p className="text-xs text-slate-600">
+            Pick the step that helped you most to reveal the answer:
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {steps!.map((_, idx) => (
+              <button
+                key={`check-${idx}`}
+                type="button"
+                onClick={() => handleSelectStep(idx)}
+                className="min-h-11 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 text-xs font-extrabold text-indigo-900 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                Step {idx + 1}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasAnswer && !needsCheck && (
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <span className="text-xs font-semibold text-slate-600">Final answer:</span>
           <span className="inline-flex items-center rounded-full border border-indigo-300 bg-indigo-600 px-3 py-1 text-sm font-extrabold text-white shadow-xs">
             {canonicalAnswer}
           </span>
+          {requireCheck && checkedStep !== null && (
+            <span className="text-xs font-bold text-emerald-700">
+              ✓ Step {checkedStep + 1} checked!
+            </span>
+          )}
         </div>
       )}
     </div>

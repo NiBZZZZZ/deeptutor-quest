@@ -17,6 +17,7 @@ const DEV_CHILD: ChildProfile = {
   theme: "anime_guild",
   xp: 0,
   placement_completed: true,
+  age_band: "7-8",
 };
 
 const ThemeSchema = z.enum([
@@ -26,11 +27,14 @@ const ThemeSchema = z.enum([
   "sports",
 ]);
 
+const AgeBandSchema = z.enum(["7-8", "9-11"]);
+
 const CreateChildSchema = z.object({
   display_name: z.string().trim().min(1).max(30),
   avatar: z.string().trim().min(1).max(8),
   pin: z.string().regex(/^\d{4}$/),
   theme: ThemeSchema,
+  age_band: AgeBandSchema.optional(),
 });
 
 const UpdateChildSchema = z.object({
@@ -38,6 +42,7 @@ const UpdateChildSchema = z.object({
   display_name: z.string().trim().min(1).max(30).optional(),
   avatar: z.string().trim().min(1).max(8).optional(),
   theme: ThemeSchema.optional(),
+  age_band: AgeBandSchema.optional(),
   new_pin: z.string().regex(/^\d{4}$/).optional(),
 });
 
@@ -76,11 +81,12 @@ export async function POST(req: NextRequest) {
 
     const pool = getPool();
     const pinHash = hashPin(parsed.data.pin);
+    const ageBand = parsed.data.age_band ?? "7-8";
     const res = await pool.query<ChildProfileRow>(
-      `INSERT INTO users (role, pin_hash, display_name, avatar, theme)
-       VALUES ('child', $1, $2, $3, $4)
-       RETURNING id, display_name, avatar, theme, xp, placement_completed_at`,
-      [pinHash, parsed.data.display_name, parsed.data.avatar, parsed.data.theme],
+      `INSERT INTO users (role, pin_hash, display_name, avatar, theme, age_band)
+       VALUES ('child', $1, $2, $3, $4, $5)
+       RETURNING id, display_name, avatar, theme, xp, placement_completed_at, age_band`,
+      [pinHash, parsed.data.display_name, parsed.data.avatar, parsed.data.theme, ageBand],
     );
 
     return NextResponse.json({ child: mapRowToChildProfile(res.rows[0]) });
@@ -117,6 +123,10 @@ export async function PATCH(req: NextRequest) {
       sets.push(`theme = $${idx++}`);
       values.push(parsed.data.theme);
     }
+    if (parsed.data.age_band !== undefined) {
+      sets.push(`age_band = $${idx++}`);
+      values.push(parsed.data.age_band);
+    }
     if (parsed.data.new_pin !== undefined) {
       sets.push(`pin_hash = $${idx++}`);
       values.push(hashPin(parsed.data.new_pin));
@@ -133,7 +143,7 @@ export async function PATCH(req: NextRequest) {
       `UPDATE users
        SET ${sets.join(", ")}
        WHERE id = $1 AND role = 'child'
-       RETURNING id, display_name, avatar, theme, xp, placement_completed_at`,
+       RETURNING id, display_name, avatar, theme, xp, placement_completed_at, age_band`,
       values,
     );
 
