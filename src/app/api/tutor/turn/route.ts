@@ -8,6 +8,8 @@ import {
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
+import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
+import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
 import { getTrackBCard } from "@/curriculum/track-b-cards";
 import { runSocraticCoach } from "@/eval/coach";
 import { evaluateDeterministic } from "@/eval/deterministic";
@@ -19,8 +21,13 @@ import {
   isDevMemoryMode,
   serializeQuestMap,
 } from "@/lib/dev-store";
-import { loadChildProgressMap, saveNodeProgress } from "@/lib/progress-db";
+import {
+  addChildXp,
+  loadChildProgressMap,
+  saveNodeProgress,
+} from "@/lib/progress-db";
 import { buildQuestMapView } from "@/session/quest-map";
+import { XP_ASSISTED, XP_BOSS_DEFEAT, XP_FIRST_TRY } from "@/session/ranks";
 import { applyCardOutcome, isBossStageDue } from "@/session/state-machine";
 import {
   TutorTurnRequestSchema,
@@ -30,6 +37,12 @@ import {
 } from "@/lib/types";
 
 const NODES = skillGraphData as SkillNode[];
+const TRACK_A_GENERATORS = {
+  ...MATH_GENERATORS,
+  ...LOGIC_GENERATORS,
+  ...REAL_WORLD_GENERATORS,
+  ...ROBOT_GENERATORS,
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -63,7 +76,10 @@ export async function POST(req: NextRequest) {
       let skipOutcome = false;
 
       if (node.track === "A") {
-        const gen = MATH_GENERATORS[node.id] ?? LOGIC_GENERATORS[node.id];
+        const gen = TRACK_A_GENERATORS[node.id];
+        if (!gen) {
+          return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+        }
         const generated = gen(input.card_seed);
         turnPrompt = generated.prompt;
 
@@ -130,6 +146,8 @@ export async function POST(req: NextRequest) {
           payload = {
             correct: false,
             walkthrough: true,
+            canonical_answer: generated.answer.value,
+            walkthrough_steps: generated.walkthrough_steps ?? [],
             evaluator_tag: "deterministic",
             error_code: verdict.error_code,
             intent: "on_task",
@@ -298,13 +316,24 @@ export async function POST(req: NextRequest) {
       const newlyUnlocked = nextMap
         .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
         .map((n) => ({ id: n.id, title: n.title }));
+      const xpEarned = isCorrect
+        ? Boolean(input.is_boss_attempt)
+          ? XP_BOSS_DEFEAT
+          : input.hint_count === 0
+            ? XP_FIRST_TRY
+            : XP_ASSISTED
+        : 0;
 
       const enrichedPayload = {
         ...payload,
+        xp_earned: xpEarned,
         node_progress: {
           status: updatedProgress.status,
           streak: updatedProgress.streak,
-          boss_ready: isBossStageDue(updatedProgress.bossDueAt),
+          boss_ready: Boolean(
+            updatedProgress.status !== "mastered" &&
+              (updatedProgress.streak >= 3 || isBossStageDue(updatedProgress.bossDueAt)),
+          ),
           gap_flag: updatedProgress.gapFlag,
         },
         step_down_node_id: stepDownNodeId,
@@ -376,7 +405,10 @@ export async function POST(req: NextRequest) {
     let skipOutcome = false;
 
     if (node.track === "A") {
-      const gen = MATH_GENERATORS[node.id] ?? LOGIC_GENERATORS[node.id];
+      const gen = TRACK_A_GENERATORS[node.id];
+      if (!gen) {
+        return NextResponse.json({ error: "Generator not found" }, { status: 404 });
+      }
       const generated = gen(input.card_seed);
       turnPrompt = generated.prompt;
 
@@ -452,6 +484,8 @@ export async function POST(req: NextRequest) {
         responsePayload = {
           correct: false,
           walkthrough: true,
+          canonical_answer: generated.answer.value,
+          walkthrough_steps: generated.walkthrough_steps ?? [],
           evaluator_tag: "deterministic",
           error_code: verdict.error_code,
           intent: "on_task",
@@ -619,6 +653,7 @@ export async function POST(req: NextRequest) {
 
     const isCorrect = responsePayload.correct === true;
     const shouldRecordOutcome = !skipOutcome && (isCorrect || input.hint_count >= 2);
+    const hadNodeProgress = progressMap.has(node.id);
     let stepDownNodeId: string | null = null;
     let updatedProgress = currentProgress;
 
@@ -632,7 +667,7 @@ export async function POST(req: NextRequest) {
       updatedProgress = outcome.nextState;
       stepDownNodeId = outcome.stepDownNodeId;
       progressMap.set(node.id, updatedProgress);
-    } else if (!progressMap.has(node.id)) {
+    } else if (!hadNodeProgress) {
       progressMap.set(node.id, currentProgress);
     }
 
@@ -641,13 +676,27 @@ export async function POST(req: NextRequest) {
       .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
       .map((n) => ({ id: n.id, title: n.title }));
 
+    const xpEarned = isCorrect
+      ? Boolean(input.is_boss_attempt)
+        ? XP_BOSS_DEFEAT
+        : input.hint_count === 0
+          ? XP_FIRST_TRY
+          : XP_ASSISTED
+      : 0;
+    const totalXp = xpEarned > 0 ? await addChildXp(pool, childId, xpEarned) : undefined;
+
     const enrichedPayload = {
       ...responsePayload,
       prompt: turnPrompt,
+      xp_earned: xpEarned,
+      ...(totalXp !== undefined ? { total_xp: totalXp } : {}),
       node_progress: {
         status: updatedProgress.status,
         streak: updatedProgress.streak,
-        boss_ready: isBossStageDue(updatedProgress.bossDueAt),
+        boss_ready: Boolean(
+          updatedProgress.status !== "mastered" &&
+            (updatedProgress.streak >= 3 || isBossStageDue(updatedProgress.bossDueAt)),
+        ),
         gap_flag: updatedProgress.gapFlag,
       },
       step_down_node_id: stepDownNodeId,
@@ -676,7 +725,7 @@ export async function POST(req: NextRequest) {
     );
 
     const turnId = insertRes.rows[0]?.id ?? null;
-    if (shouldRecordOutcome || !prevUnlocked.has(node.id) || !progressMap.has(node.id)) {
+    if (shouldRecordOutcome || !hadNodeProgress) {
       await saveNodeProgress({
         pool,
         childId,

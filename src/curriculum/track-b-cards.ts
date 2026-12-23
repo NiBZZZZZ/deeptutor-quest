@@ -355,6 +355,92 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     prompt: "Which cushion design should the class use? Fill all three slots.",
     vocab_hints: ["cushion", "foam", "padding", "protect", "claim", "because", "clue"],
   },
+
+  // Rhetoric Fallacy Spotter — Rung 1 deterministic reasoning-trick spotting
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-bandwagon",
+    rung: 1,
+    title: "The Glowing Sneakers",
+    passage:
+      "Marco wanted to know which running shoes lasted longest. His friend told him everyone at school was buying TurboGlow sneakers, so they must be the strongest pair. The shoe box did not list any grip or wear test results. Marco checked the soles and noticed thin foam that peeled at the toe.",
+    sentences: [
+      "Marco wanted to know which running shoes lasted longest.",
+      "His friend told him everyone at school was buying TurboGlow sneakers, so they must be the strongest pair.",
+      "The shoe box did not list any grip or wear test results.",
+      "Marco checked the soles and noticed thin foam that peeled at the toe.",
+    ],
+    prompt: "Tap the sentence that uses popularity as fake proof instead of real evidence.",
+    correct_sentence_index: 1,
+    vocab_hints: ["popular", "evidence", "proof", "claim", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-coincidence",
+    rung: 1,
+    title: "The Lucky Purple Socks",
+    passage:
+      "Jada wore her new purple socks to Saturday's soccer match. She scored two goals in the second half. Afterward she told her brother that the purple socks caused her goals. Her coach pointed out she had practiced shooting drills every afternoon that week.",
+    sentences: [
+      "Jada wore her new purple socks to Saturday's soccer match.",
+      "She scored two goals in the second half.",
+      "Afterward she told her brother that the purple socks caused her goals.",
+      "Her coach pointed out she had practiced shooting drills every afternoon that week.",
+    ],
+    prompt: "Tap the sentence that mistakes a lucky coincidence for the real cause.",
+    correct_sentence_index: 2,
+    vocab_hints: ["coincidence", "lucky", "claim", "evidence", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-ad-bias",
+    rung: 1,
+    title: "The Sponsored Snack Review",
+    passage:
+      "Owen watched a video reviewing granola bars for hiking. The host said CrunchMax bars beat every other snack, and added in tiny text that CrunchMax sponsored the video and paid him to say it. The nutrition label showed CrunchMax had twice as much sugar as oats.",
+    sentences: [
+      "Owen watched a video reviewing granola bars for hiking.",
+      "The host said CrunchMax bars beat every other snack, and added in tiny text that CrunchMax sponsored the video and paid him to say it.",
+      "The nutrition label showed CrunchMax had twice as much sugar as oats.",
+    ],
+    prompt: "Tap the sentence that shows a paid sponsor bias making the review untrustworthy.",
+    correct_sentence_index: 1,
+    vocab_hints: ["sponsor", "advertised", "evidence", "claim", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-generalization",
+    rung: 1,
+    title: "The Sour Lemon Tree",
+    passage:
+      "Sofia tasted one tiny green lemon that had fallen early from her neighbor's tree. It puckered her mouth because it was not ripe yet. She declared that every single lemon on the whole street must be terrible. Her dad reminded her to check the ripe yellow fruit higher on the branch.",
+    sentences: [
+      "Sofia tasted one tiny green lemon that had fallen early from her neighbor's tree.",
+      "It puckered her mouth because it was not ripe yet.",
+      "She declared that every single lemon on the whole street must be terrible.",
+      "Her dad reminded her to check the ripe yellow fruit higher on the branch.",
+    ],
+    prompt: "Tap the sentence that jumps to a huge conclusion from just one example.",
+    correct_sentence_index: 2,
+    vocab_hints: ["claim", "proof", "evidence", "reason", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-distraction",
+    rung: 1,
+    title: "The Late Bedtime Switch",
+    passage:
+      "Dad asked Jonah why his bike helmet was left out in the driveway rain. Jonah answered by saying his team won the relay race and everyone should get ice cream. The wet helmet still sat near the curb. Dad gently steered the talk back to putting gear away.",
+    sentences: [
+      "Dad asked Jonah why his bike helmet was left out in the driveway rain.",
+      "Jonah answered by saying his team won the relay race and everyone should get ice cream.",
+      "The wet helmet still sat near the curb.",
+      "Dad gently steered the talk back to putting gear away.",
+    ],
+    prompt: "Tap the sentence that tries to change the topic instead of answering the question.",
+    correct_sentence_index: 1,
+    vocab_hints: ["claim", "reason", "argument", "trick", "evidence"],
+  },
 ];
 
 export function getTrackBCard(

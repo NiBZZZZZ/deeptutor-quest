@@ -4,9 +4,10 @@ import { requireParent } from "@/admin/auth";
 import { checkDailyTimeCap } from "@/admin/caps";
 import { ensureMonthRollup, getCurrentMonthUtc, getPool } from "@/lib/db";
 import { isDevMemoryMode } from "@/lib/dev-store";
-import { getOrCreateChildUser } from "@/lib/progress-db";
+import { getChildProfile, getOrCreateChildUser } from "@/lib/progress-db";
 
 const PatchCapsSchema = z.object({
+  child_id: z.string().uuid().optional(),
   cap_cents: z.number().int().min(500).max(10000).optional(),
   llm_cap_cents: z.number().int().min(0).max(10000).optional(),
   stt_cap_cents: z.number().int().min(0).max(10000).optional(),
@@ -23,9 +24,19 @@ function getLocalDateString(tz: string): string {
   }).format(new Date());
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await requireParent();
+
+    const rawChildId = req.nextUrl.searchParams.get("child_id");
+    let targetChildId: string | undefined;
+    if (rawChildId) {
+      const parsedId = z.string().uuid().safeParse(rawChildId);
+      if (!parsedId.success) {
+        return NextResponse.json({ error: "Invalid child_id" }, { status: 400 });
+      }
+      targetChildId = parsedId.data;
+    }
 
     if (isDevMemoryMode()) {
       return NextResponse.json({
@@ -44,7 +55,12 @@ export async function GET() {
 
     const tz = process.env.FAMILY_TIMEZONE ?? "America/New_York";
     const dateLocal = getLocalDateString(tz);
-    const child = await getOrCreateChildUser(pool);
+    const child = targetChildId
+      ? await getChildProfile(pool, targetChildId)
+      : await getOrCreateChildUser(pool);
+    if (!child) {
+      return NextResponse.json({ error: "Child profile not found" }, { status: 404 });
+    }
     const [res, cap] = await Promise.all([
       pool.query(
         `SELECT * FROM monthly_spend_rollups WHERE month_utc = $1`,
@@ -55,6 +71,7 @@ export async function GET() {
 
     return NextResponse.json({
       ...res.rows[0],
+      child_id: child.id,
       max_minutes: cap.maxMinutes,
     });
   } catch (err) {
@@ -86,6 +103,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     const pool = getPool();
+    const child = parsed.data.child_id
+      ? await getChildProfile(pool, parsed.data.child_id)
+      : await getOrCreateChildUser(pool);
+    if (!child) {
+      return NextResponse.json({ error: "Child profile not found" }, { status: 404 });
+    }
+
     const monthUtc = getCurrentMonthUtc();
     await ensureMonthRollup(pool, monthUtc);
 
@@ -108,7 +132,6 @@ export async function PATCH(req: NextRequest) {
 
     const tz = process.env.FAMILY_TIMEZONE ?? "America/New_York";
     const dateLocal = getLocalDateString(tz);
-    const child = await getOrCreateChildUser(pool);
     let maxMinutes: number;
 
     if (parsed.data.max_minutes !== undefined) {
@@ -128,6 +151,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({
       ...res.rows[0],
+      child_id: child.id,
       max_minutes: maxMinutes,
     });
   } catch (err) {

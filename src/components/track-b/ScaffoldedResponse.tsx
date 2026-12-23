@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { InteractivePassage } from "@/components/track-b/InteractivePassage";
 import type { TrackBCard } from "@/lib/types";
 
 export function ScaffoldedResponse({
@@ -27,7 +28,9 @@ export function ScaffoldedResponse({
     <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
       <div>
         <h3 className="text-base font-bold text-slate-900">{card.title}</h3>
-        <p className="mt-1 text-sm leading-relaxed text-slate-700">{card.passage}</p>
+        <div className="mt-1">
+          <InteractivePassage passage={card.passage} />
+        </div>
       </div>
 
       {card.rung === 1 && (

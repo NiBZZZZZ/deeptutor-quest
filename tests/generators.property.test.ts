@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
+import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
+import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
 import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import type { SkillNode } from "@/lib/types";
@@ -9,6 +11,8 @@ import type { SkillNode } from "@/lib/types";
 const ALL_GENERATORS = {
   ...MATH_GENERATORS,
   ...LOGIC_GENERATORS,
+  ...REAL_WORLD_GENERATORS,
+  ...ROBOT_GENERATORS,
 };
 
 describe("Track A generators property tests (500 seeds each)", () => {
@@ -73,7 +77,7 @@ describe("Track A generators property tests (500 seeds each)", () => {
 
   it("covers every skill_node in skill-graph.json with a generator or >= 4 Track B cards", () => {
     const nodes = skillGraphData as SkillNode[];
-    expect(nodes.length).toBe(13);
+    expect(nodes.length).toBe(17);
 
     for (const node of nodes) {
       if (node.track === "A") {

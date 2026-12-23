@@ -180,5 +180,61 @@
     "min_operand": null,
     "max_operand": null,
     "vocab_hints": ["design", "trade-off", "strong", "weight", "battery", "clue"]
+  },
+  {
+    "id": "math-money-time",
+    "title": "Market & Clock Quest",
+    "mission": "Solve shopping change and elapsed-time challenges.",
+    "domain_tag": "math",
+    "track": "A",
+    "rung": 1,
+    "prerequisite_ids": ["math-add-sub-bar"],
+    "difficulty_band": 2,
+    "evaluator_type": "deterministic",
+    "min_operand": 1,
+    "max_operand": 60,
+    "vocab_hints": ["change", "dollars", "minutes", "elapsed", "total"]
+  },
+  {
+    "id": "math-charts-estimation",
+    "title": "Data & Sanity Check",
+    "mission": "Read the bar chart accurately and compare totals.",
+    "domain_tag": "math",
+    "track": "A",
+    "rung": 1,
+    "prerequisite_ids": ["math-number-line-jumps"],
+    "difficulty_band": 2,
+    "evaluator_type": "deterministic",
+    "min_operand": 4,
+    "max_operand": 28,
+    "vocab_hints": ["chart", "difference", "total", "compare", "bar"]
+  },
+  {
+    "id": "eng-robot-logic",
+    "title": "Bot Command Lab",
+    "mission": "Trace step-by-step robot commands and loops on the grid.",
+    "domain_tag": "engineering",
+    "track": "A",
+    "rung": 1,
+    "prerequisite_ids": ["logic-grid-2x2"],
+    "difficulty_band": 2,
+    "evaluator_type": "deterministic",
+    "min_operand": 4,
+    "max_operand": 4,
+    "vocab_hints": ["forward", "turn", "repeat", "loop", "command"]
+  },
+  {
+    "id": "rhetoric-fallacy-spotter",
+    "title": "Trick Detector",
+    "mission": "Spot the sneaky reasoning trick in a short claim.",
+    "domain_tag": "rhetoric",
+    "track": "B",
+    "rung": 1,
+    "prerequisite_ids": ["read-evidence-tap"],
+    "difficulty_band": 2,
+    "evaluator_type": "deterministic",
+    "min_operand": null,
+    "max_operand": null,
+    "vocab_hints": ["trick", "evidence", "claim", "coincidence", "popular"]
   }
 ]

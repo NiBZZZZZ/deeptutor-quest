@@ -20,7 +20,7 @@ export function computeArcPhase(
 }
 
 export function computeBossDueAt(completedAt: Date = new Date()): Date {
-  return new Date(completedAt.getTime() + 24 * 60 * 60 * 1000);
+  return new Date(completedAt.getTime());
 }
 
 export function isBossStageDue(

@@ -3,10 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { AVATAR_OPTIONS, THEME_LIST, THEMES } from "@/curriculum/themes";
+import type { ChildProfile, ThemeId } from "@/lib/types";
+import { getRankForXp } from "@/session/ranks";
 
 interface SummaryResponse {
   month_utc: string;
   child_id?: string;
+  child_profile?: ChildProfile;
+  children?: ChildProfile[];
   turns_count?: number;
   alert_80_banner: boolean;
   dev_memory_mode?: boolean;
@@ -47,53 +52,92 @@ interface PairedDeviceRow {
 export default function ParentDashboardPage() {
   const router = useRouter();
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
+  const [children, setChildren] = useState<ChildProfile[]>([]);
+  const [selectedChildId, setSelectedChildId] = useState<string | null>(null);
   const [devices, setDevices] = useState<PairedDeviceRow[]>([]);
-  const [deviceLabel, setDeviceLabel] = useState("Elias's Device");
+  const [deviceLabel, setDeviceLabel] = useState("Family Tablet");
   const [newPin, setNewPin] = useState("");
   const [adminMsg, setAdminMsg] = useState<string | null>(null);
   const [maxMinutes, setMaxMinutes] = useState<number>(25);
   const [capDollarsInput, setCapDollarsInput] = useState<string>("40");
   const [capsMsg, setCapsMsg] = useState<string | null>(null);
 
-  async function loadCaps() {
-    const res = await fetch("/api/parent/caps");
+  // Add Kid form
+  const [showAddKid, setShowAddKid] = useState(false);
+  const [newKidName, setNewKidName] = useState("");
+  const [newKidAvatar, setNewKidAvatar] = useState<string>(AVATAR_OPTIONS[1] ?? "🐺");
+  const [newKidTheme, setNewKidTheme] = useState<ThemeId>("space_mechs");
+  const [newKidPin, setNewKidPin] = useState("");
+
+  async function loadDashboard(childId?: string | null) {
+    const query = childId ? `?child_id=${encodeURIComponent(childId)}` : "";
+    const res = await fetch(`/api/parent/summary${query}`);
+    if (res.status === 401 || res.status === 403) {
+      router.replace("/parent/login");
+      return;
+    }
     if (!res.ok) return;
-    const data = (await res.json()) as { cap_cents?: number; max_minutes?: number };
-    if (typeof data.max_minutes === "number") setMaxMinutes(data.max_minutes);
-    if (typeof data.cap_cents === "number") {
-      setCapDollarsInput(String(Math.round(data.cap_cents / 100)));
+    const data = (await res.json()) as SummaryResponse;
+    setSummary(data);
+    if (data.children) setChildren(data.children);
+    const activeId = data.child_id ?? data.children?.[0]?.id ?? null;
+    setSelectedChildId(activeId);
+
+    const capsQuery = activeId ? `?child_id=${encodeURIComponent(activeId)}` : "";
+    const capsRes = await fetch(`/api/parent/caps${capsQuery}`);
+    if (capsRes.ok) {
+      const caps = (await capsRes.json()) as { cap_cents?: number; max_minutes?: number };
+      if (typeof caps.max_minutes === "number") setMaxMinutes(caps.max_minutes);
+      if (typeof caps.cap_cents === "number") {
+        setCapDollarsInput(String(Math.round(caps.cap_cents / 100)));
+      }
+    }
+
+    if (!data.dev_memory_mode) {
+      const devRes = await fetch("/api/parent/devices");
+      if (devRes.ok) {
+        const devData = (await devRes.json()) as { devices?: PairedDeviceRow[] };
+        setDevices(devData.devices ?? []);
+      }
     }
   }
 
-  async function loadDevices() {
-    const res = await fetch("/api/parent/devices");
-    if (!res.ok) return;
-    const data = (await res.json()) as { devices?: PairedDeviceRow[] };
-    setDevices(data.devices ?? []);
-  }
-
   useEffect(() => {
-    fetch("/api/parent/summary")
-      .then((res) => {
-        if (res.status === 401 || res.status === 403) {
-          router.replace("/parent/login");
-          return null;
-        }
-        return res.ok ? res.json() : null;
-      })
-      .then((data: SummaryResponse | null) => {
-        if (data) {
-          setSummary(data);
-          void loadCaps();
-          if (!data.dev_memory_mode) {
-            void loadDevices();
-          }
-        }
-      })
-      .catch(() => {
-        // Leave default shell if API is unreachable.
-      });
-  }, [router]);
+    void loadDashboard(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleAddKid() {
+    setAdminMsg(null);
+    if (!newKidName.trim()) {
+      setAdminMsg("Please enter a name for the new kid profile.");
+      return;
+    }
+    if (!/^\d{4}$/.test(newKidPin)) {
+      setAdminMsg("New kid PIN must be exactly 4 digits.");
+      return;
+    }
+    const res = await fetch("/api/parent/children", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        display_name: newKidName.trim(),
+        avatar: newKidAvatar,
+        theme: newKidTheme,
+        pin: newKidPin,
+      }),
+    });
+    const data = (await res.json()) as { child?: ChildProfile; error?: string };
+    if (!res.ok || !data.child) {
+      setAdminMsg(data.error ?? "Could not add kid profile.");
+      return;
+    }
+    setShowAddKid(false);
+    setNewKidName("");
+    setNewKidPin("");
+    setAdminMsg(`Added ${data.child.display_name}!`);
+    await loadDashboard(data.child.id);
+  }
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -106,7 +150,7 @@ export default function ParentDashboardPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        child_id: summary?.child_id,
+        child_id: selectedChildId ?? summary?.child_id,
         label: deviceLabel.trim() || "Child Device",
       }),
     });
@@ -127,7 +171,7 @@ export default function ParentDashboardPage() {
     });
     if (res.ok) {
       setAdminMsg("Device revoked.");
-      void loadDevices();
+      void loadDashboard(selectedChildId);
     }
   }
 
@@ -141,7 +185,7 @@ export default function ParentDashboardPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        child_id: summary?.child_id,
+        child_id: selectedChildId ?? summary?.child_id,
         new_pin: newPin,
       }),
     });
@@ -169,6 +213,7 @@ export default function ParentDashboardPage() {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        child_id: selectedChildId ?? undefined,
         cap_cents: Math.round(parsedDollars * 100),
         max_minutes: maxMinutes,
       }),
@@ -186,9 +231,7 @@ export default function ParentDashboardPage() {
     if (typeof data.cap_cents === "number") {
       setCapDollarsInput(String(Math.round(data.cap_cents / 100)));
       setSummary((prev) =>
-        prev
-          ? { ...prev, spend: { ...prev.spend, cap_cents: data.cap_cents! } }
-          : prev,
+        prev ? { ...prev, spend: { ...prev.spend, cap_cents: data.cap_cents! } } : prev,
       );
     }
     setCapsMsg("Saved daily time limit and monthly budget cap!");
@@ -197,6 +240,9 @@ export default function ParentDashboardPage() {
   const totalDollars = summary ? (summary.spend.total_cents / 100).toFixed(2) : "0.00";
   const capDollars = summary ? (summary.spend.cap_cents / 100).toFixed(2) : "40.00";
   const gapCount = summary?.prerequisite_gaps.length ?? 0;
+  const activeProfile =
+    summary?.child_profile ?? children.find((c) => c.id === selectedChildId) ?? null;
+  const activeRank = activeProfile ? getRankForXp(activeProfile.xp) : null;
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-6">
@@ -228,6 +274,124 @@ export default function ParentDashboardPage() {
         </div>
       </header>
 
+      {/* Multi-Kid Profile Tabs */}
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {children.map((child) => {
+            const active = child.id === selectedChildId;
+            return (
+              <button
+                key={child.id}
+                type="button"
+                onClick={() => void loadDashboard(child.id)}
+                className={`inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-bold transition ${
+                  active
+                    ? "border-indigo-600 bg-indigo-600 text-white"
+                    : "border-slate-200 bg-slate-50 text-slate-800 hover:border-indigo-300"
+                }`}
+              >
+                <span>{child.avatar}</span>
+                <span>{child.display_name}</span>
+              </button>
+            );
+          })}
+          {!summary?.dev_memory_mode && (
+            <button
+              type="button"
+              onClick={() => setShowAddKid((v) => !v)}
+              className="rounded-full border border-dashed border-indigo-400 bg-indigo-50 px-4 py-1.5 text-sm font-bold text-indigo-700 hover:bg-indigo-100"
+            >
+              {showAddKid ? "Cancel" : "+ Add Kid"}
+            </button>
+          )}
+        </div>
+
+        {activeProfile && activeRank && (
+          <p className="text-xs text-slate-500">
+            Viewing <strong>{activeProfile.display_name}</strong> ·{" "}
+            {THEMES[activeProfile.theme]?.emoji} {THEMES[activeProfile.theme]?.label} · Rank:{" "}
+            <strong>{activeRank.title}</strong> ({activeRank.xp} XP)
+          </p>
+        )}
+
+        {showAddKid && (
+          <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">Name</span>
+                <input
+                  type="text"
+                  value={newKidName}
+                  onChange={(e) => setNewKidName(e.target.value)}
+                  placeholder="e.g. Maya"
+                  className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">4-Digit PIN</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={newKidPin}
+                  onChange={(e) => setNewKidPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  placeholder="e.g. 5678"
+                  className="min-h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-sm tracking-widest"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-xs font-semibold text-slate-700">Avatar</span>
+              <div className="flex flex-wrap gap-2">
+                {AVATAR_OPTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => setNewKidAvatar(emoji)}
+                    className={`h-10 w-10 rounded-xl border text-xl ${
+                      newKidAvatar === emoji
+                        ? "border-indigo-600 bg-white ring-2 ring-indigo-300"
+                        : "border-slate-200 bg-white hover:bg-slate-50"
+                    }`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-xs font-semibold text-slate-700">Story Theme</span>
+              <div className="flex flex-wrap gap-2">
+                {THEME_LIST.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setNewKidTheme(t.id)}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                      newKidTheme === t.id
+                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {t.emoji} {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleAddKid()}
+              className="min-h-10 rounded-xl bg-indigo-600 px-5 text-xs font-bold text-white hover:bg-indigo-700"
+            >
+              Create Kid Profile
+            </button>
+          </div>
+        )}
+      </section>
+
       {summary?.alert_80_banner && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
           Monthly API spend has reached 80% of your cap.
@@ -236,7 +400,7 @@ export default function ParentDashboardPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-semibold uppercase text-slate-500">Answers Today</p>
+          <p className="text-xs font-semibold uppercase text-slate-500">Answers Total</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">
             {summary?.turns_count ?? 0}
           </p>
@@ -337,14 +501,14 @@ export default function ParentDashboardPage() {
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-sm font-bold text-slate-900">Pair This Device</p>
               <p className="text-xs text-slate-600">
-                Pairs this browser for your son and signs you out of Parent mode right away.
+                Pairs this browser for all kids (each unlocks with their own PIN) and signs you out of Parent mode.
               </p>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={deviceLabel}
                   onChange={(e) => setDeviceLabel(e.target.value)}
-                  placeholder="Elias's iPad"
+                  placeholder="Family iPad"
                   className="min-h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
                 />
                 <button
@@ -358,9 +522,11 @@ export default function ParentDashboardPage() {
             </div>
 
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm font-bold text-slate-900">Set Child 4-Digit PIN</p>
+              <p className="text-sm font-bold text-slate-900">
+                Reset PIN for {activeProfile?.display_name ?? "Child"}
+              </p>
               <p className="text-xs text-slate-600">
-                Default PIN is <span className="font-mono font-semibold">1234</span> until changed.
+                Set a new 4-digit PIN for the selected profile above.
               </p>
               <div className="flex gap-2">
                 <input
@@ -429,7 +595,7 @@ export default function ParentDashboardPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block space-y-1">
             <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Daily Time Limit (minutes, 5–120)
+              Daily Time Limit for {activeProfile?.display_name ?? "Child"} (min, 5–120)
             </span>
             <input
               type="number"

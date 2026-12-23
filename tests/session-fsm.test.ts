@@ -46,7 +46,7 @@ describe("session state machine & quest map", () => {
     ).toBe(false);
   });
 
-  it("schedules Boss Stage 24h after 3 consecutive solves", () => {
+  it("makes Boss Stage immediately available after 3 consecutive solves", () => {
     const node = NODES.find((n) => n.id === "math-add-sub-bar")!;
     const now = new Date("2026-12-22T15:00:00Z");
     const res = applyCardOutcome({
@@ -64,13 +64,7 @@ describe("session state machine & quest map", () => {
     });
     expect(res.nextState.streak).toBe(3);
     expect(res.nextState.bossDueAt).toEqual(computeBossDueAt(now));
-    expect(isBossStageDue(res.nextState.bossDueAt, now)).toBe(false);
-    expect(
-      isBossStageDue(
-        res.nextState.bossDueAt,
-        new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      ),
-    ).toBe(true);
+    expect(isBossStageDue(res.nextState.bossDueAt, now)).toBe(true);
   });
 
   it("triggers 2-strike prerequisite step-down and flags [Prerequisite Gap]", () => {

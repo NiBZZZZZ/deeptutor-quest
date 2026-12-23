@@ -59,7 +59,11 @@ export function buildQuestMapView(
       domain_tag: node.domain_tag,
       status: state?.status ?? "attempted",
       streak: state?.streak ?? 0,
-      bossReady: isBossStageDue(state?.bossDueAt ?? null, now),
+      bossReady: Boolean(
+        state &&
+          state.status !== "mastered" &&
+          ((state.streak ?? 0) >= 3 || isBossStageDue(state.bossDueAt, now)),
+      ),
       gapFlag: state?.gapFlag ?? false,
       unlockRequirement: null,
     };

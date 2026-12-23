@@ -1,7 +1,79 @@
 import type { Pool } from "pg";
 import { hashPin } from "@/admin/auth";
-import type { SkillStatus } from "@/lib/types";
+import type { ChildProfile, SkillStatus, ThemeId } from "@/lib/types";
 import type { NodeProgressState } from "@/session/state-machine";
+
+const VALID_THEMES = new Set<ThemeId>([
+  "anime_guild",
+  "space_mechs",
+  "animal_rescue",
+  "sports",
+]);
+
+export interface ChildProfileRow {
+  id: string;
+  display_name: string | null;
+  avatar: string | null;
+  theme: string | null;
+  xp: number | null;
+  placement_completed_at: string | Date | null;
+}
+
+export function mapRowToChildProfile(row: ChildProfileRow): ChildProfile {
+  const theme: ThemeId =
+    row.theme && VALID_THEMES.has(row.theme as ThemeId)
+      ? (row.theme as ThemeId)
+      : "anime_guild";
+  return {
+    id: row.id,
+    display_name: row.display_name || "Elias",
+    avatar: row.avatar || "🦊",
+    theme,
+    xp: typeof row.xp === "number" ? row.xp : 0,
+    placement_completed: Boolean(row.placement_completed_at),
+  };
+}
+
+export async function listChildProfiles(pool: Pool): Promise<ChildProfile[]> {
+  await getOrCreateChildUser(pool);
+  const res = await pool.query<ChildProfileRow>(
+    `SELECT id, display_name, avatar, theme, xp, placement_completed_at
+     FROM users
+     WHERE role = 'child'
+     ORDER BY created_at ASC`,
+  );
+  return res.rows.map(mapRowToChildProfile);
+}
+
+export async function getChildProfile(
+  pool: Pool,
+  childId: string,
+): Promise<ChildProfile | null> {
+  const res = await pool.query<ChildProfileRow>(
+    `SELECT id, display_name, avatar, theme, xp, placement_completed_at
+     FROM users
+     WHERE id = $1 AND role = 'child'
+     LIMIT 1`,
+    [childId],
+  );
+  const row = res.rows[0];
+  return row ? mapRowToChildProfile(row) : null;
+}
+
+export async function addChildXp(
+  pool: Pool,
+  childId: string,
+  deltaXp: number,
+): Promise<number> {
+  const res = await pool.query<{ xp: number }>(
+    `UPDATE users
+     SET xp = GREATEST(0, xp + $2)
+     WHERE id = $1
+     RETURNING xp`,
+    [childId, deltaXp],
+  );
+  return res.rows[0]?.xp ?? 0;
+}
 
 export async function getOrCreateChildUser(pool: Pool): Promise<{ id: string }> {
   const existing = await pool.query<{ id: string }>(

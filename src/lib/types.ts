@@ -19,6 +19,16 @@ export type ArcPhase = "warmup" | "frontier" | "closer" | "wrapped";
 export type SkillStatus = "attempted" | "practicing" | "mastered";
 export type SpendBucket = "llm" | "stt" | "rubric";
 export type InputMode = "text" | "stt_batch" | "stt_browser";
+export type ThemeId = "anime_guild" | "space_mechs" | "animal_rescue" | "sports";
+
+export interface ChildProfile {
+  id: string;
+  display_name: string;
+  avatar: string;
+  theme: ThemeId;
+  xp: number;
+  placement_completed: boolean;
+}
 
 export interface SkillNode {
   id: string;
@@ -89,6 +99,24 @@ export type WidgetPayload =
       left: string[];
       right: string[];
       unknown_label: string;
+    }
+  | {
+      kind: "robot_grid";
+      size: number;
+      start: { row: number; col: number; dir: "N" | "E" | "S" | "W" };
+      walls: Array<{ row: number; col: number }>;
+      commands: string[];
+      prompt: string;
+    }
+  | {
+      kind: "real_world_card";
+      variant: "money" | "time" | "bar_chart";
+      title: string;
+      items?: Array<{ label: string; value: string }>;
+      chart_bars?: Array<{ label: string; value: number; color?: string }>;
+      start_time?: string;
+      duration_minutes?: number;
+      prompt: string;
     };
 
 export interface CanonicalAnswer {
@@ -110,6 +138,7 @@ export interface GeneratorOutput {
   answer: CanonicalAnswer;
   vocab_hints: string[];
   static_hints: Partial<Record<ErrorCode, string>> & { default: string };
+  walkthrough_steps?: string[];
 }
 
 export interface TrackBCard {

@@ -1,22 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  CHILD_ACTIVE_COOKIE,
   CHILD_UNLOCKED_COOKIE,
   computePinBackoffSeconds,
+  getChildActiveCookieOptions,
   getChildUnlockedCookieOptions,
   hashDeviceToken,
   requirePairedChild,
   verifyPinHash,
 } from "@/admin/auth";
 import { getPool } from "@/lib/db";
+import { getChildProfile } from "@/lib/progress-db";
 
 const UnlockSchema = z.object({
   pin: z.string().regex(/^\d{4}$/),
+  child_id: z.string().uuid().optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
-    const { childId, deviceId } = await requirePairedChild();
+    const { childId: defaultChildId, deviceId } = await requirePairedChild();
     const body = await req.json();
     const parsed = UnlockSchema.safeParse(body);
     if (!parsed.success) {
@@ -24,14 +28,26 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = getPool();
+    let targetChildId = defaultChildId;
+    if (parsed.data.child_id) {
+      const check = await pool.query<{ id: string }>(
+        `SELECT id FROM users WHERE id = $1 AND role = 'child' LIMIT 1`,
+        [parsed.data.child_id],
+      );
+      if (!check.rowCount || check.rowCount === 0) {
+        return NextResponse.json({ error: "Child profile not found" }, { status: 404 });
+      }
+      targetChildId = parsed.data.child_id;
+    }
+
     const res = await pool.query<{
       pin_hash: string | null;
       failed_pin_attempts: number;
       locked_until: string | null;
     }>(
       `SELECT pin_hash, failed_pin_attempts, locked_until
-       FROM users WHERE id = $1 LIMIT 1`,
-      [childId],
+       FROM users WHERE id = $1 AND role = 'child' LIMIT 1`,
+      [targetChildId],
     );
 
     const row = res.rows[0];
@@ -56,7 +72,7 @@ export async function POST(req: NextRequest) {
         `UPDATE users
          SET failed_pin_attempts = $2, locked_until = $3
          WHERE id = $1`,
-        [childId, nextAttempts, lockedUntil],
+        [targetChildId, nextAttempts, lockedUntil],
       );
 
       return NextResponse.json(
@@ -67,13 +83,19 @@ export async function POST(req: NextRequest) {
 
     await pool.query(
       `UPDATE users SET failed_pin_attempts = 0, locked_until = NULL WHERE id = $1`,
-      [childId],
+      [targetChildId],
     );
 
-    const response = NextResponse.json({ unlocked: true });
+    const activeChild = await getChildProfile(pool, targetChildId);
+    const response = NextResponse.json({ unlocked: true, active_child: activeChild });
+    response.cookies.set(
+      CHILD_ACTIVE_COOKIE,
+      targetChildId,
+      getChildActiveCookieOptions(),
+    );
     response.cookies.set(
       CHILD_UNLOCKED_COOKIE,
-      hashDeviceToken(deviceId),
+      hashDeviceToken(`${deviceId}:${targetChildId}`),
       getChildUnlockedCookieOptions(),
     );
     return response;

@@ -1,22 +1,31 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireParent } from "@/admin/auth";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { getCurrentMonthUtc, getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
-import { getOrCreateChildUser, loadChildProgressMap } from "@/lib/progress-db";
-import type { SkillNode } from "@/lib/types";
+import { listChildProfiles, loadChildProgressMap } from "@/lib/progress-db";
+import type { ChildProfile, SkillNode } from "@/lib/types";
 
 const NODE_TITLE_MAP = new Map(
   (skillGraphData as SkillNode[]).map((n) => [n.id, n.title]),
 );
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await requireParent();
     const monthUtc = getCurrentMonthUtc();
+    const requestedChildId = req.nextUrl.searchParams.get("child_id");
 
     if (isDevMemoryMode()) {
       const store = getDevStore();
+      const devChild: ChildProfile = {
+        id: "dev-child-1",
+        display_name: "Explorer",
+        avatar: "🚀",
+        theme: "anime_guild",
+        xp: 0,
+        placement_completed: true,
+      };
       const errorCounts = new Map<string, number>();
       for (const turn of store.turns) {
         if (turn.error_code) {
@@ -34,7 +43,11 @@ export async function GET() {
           title: NODE_TITLE_MAP.get(node_id) ?? node_id,
           status: state.status,
           streak: state.streak,
-          boss_ready: Boolean(state.bossDueAt && state.bossDueAt.getTime() <= Date.now()),
+          boss_ready: Boolean(
+            state.status !== "mastered" &&
+              (state.streak >= 3 ||
+                (state.bossDueAt && state.bossDueAt.getTime() <= Date.now())),
+          ),
           gap_flag: state.gapFlag,
         }),
       );
@@ -44,6 +57,9 @@ export async function GET() {
 
       return NextResponse.json({
         month_utc: monthUtc,
+        child_id: devChild.id,
+        child_profile: devChild,
+        children: [devChild],
         spend: {
           llm_cents: store.llmCents,
           stt_cents: 0,
@@ -77,7 +93,9 @@ export async function GET() {
     }
 
     const pool = getPool();
-    const child = await getOrCreateChildUser(pool);
+    const children = await listChildProfiles(pool);
+    const selectedChild =
+      children.find((c) => c.id === requestedChildId) ?? children[0];
 
     const [spendRes, progressMap, errorRes, sessionRes, turnsRes] = await Promise.all([
       pool.query(
@@ -86,20 +104,30 @@ export async function GET() {
          FROM monthly_spend_rollups WHERE month_utc = $1`,
         [monthUtc],
       ),
-      loadChildProgressMap(pool, child.id),
+      loadChildProgressMap(pool, selectedChild.id),
       pool.query(
-        `SELECT error_code, COUNT(*)::int AS cnt
-         FROM transcript_turns
-         WHERE error_code IS NOT NULL
-         GROUP BY error_code
+        `SELECT t.error_code, COUNT(*)::int AS cnt
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1 AND t.error_code IS NOT NULL
+         GROUP BY t.error_code
          ORDER BY cnt DESC LIMIT 2`,
+        [selectedChild.id],
       ),
       pool.query(
         `SELECT id, started_at, arc_phase, active_seconds, status
          FROM sessions
+         WHERE child_id = $1
          ORDER BY started_at DESC LIMIT 5`,
+        [selectedChild.id],
       ),
-      pool.query<{ cnt: number }>(`SELECT COUNT(*)::int AS cnt FROM transcript_turns`),
+      pool.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1`,
+        [selectedChild.id],
+      ),
     ]);
 
     const skillsProgress = Array.from(progressMap.entries()).map(
@@ -108,7 +136,11 @@ export async function GET() {
         title: NODE_TITLE_MAP.get(node_id) ?? node_id,
         status: state.status,
         streak: state.streak,
-        boss_ready: Boolean(state.bossDueAt && state.bossDueAt.getTime() <= Date.now()),
+        boss_ready: Boolean(
+          state.status !== "mastered" &&
+            (state.streak >= 3 ||
+              (state.bossDueAt && state.bossDueAt.getTime() <= Date.now())),
+        ),
         gap_flag: state.gapFlag,
       }),
     );
@@ -129,7 +161,9 @@ export async function GET() {
 
     return NextResponse.json({
       month_utc: monthUtc,
-      child_id: child.id,
+      child_id: selectedChild.id,
+      child_profile: selectedChild,
+      children,
       turns_count: turnsRes.rows[0]?.cnt ?? 0,
       spend,
       alert_80_banner: Boolean(spend.alert_80_sent_at),

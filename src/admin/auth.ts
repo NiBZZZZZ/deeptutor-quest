@@ -6,6 +6,8 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const PAIRED_DEVICE_COOKIE = "dt_paired_device";
 export const CHILD_UNLOCKED_COOKIE = "dt_child_unlocked";
+export const CHILD_ACTIVE_COOKIE = "dt_active_child";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BACKOFF_SECONDS = 900;
 const FREE_ATTEMPTS = 5;
 
@@ -59,6 +61,16 @@ export function getChildUnlockedCookieOptions() {
     sameSite: "lax" as const,
     path: "/",
     maxAge: 60 * 60 * 12,
+  };
+}
+
+export function getChildActiveCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
   };
 }
 
@@ -138,5 +150,17 @@ export async function requirePairedChild(): Promise<{ childId: string; deviceId:
     throw new Error("UNAUTHORIZED");
   }
 
-  return { childId: res.rows[0].user_id, deviceId: res.rows[0].id };
+  const deviceId = res.rows[0].id;
+  const activeChildId = cookieStore.get(CHILD_ACTIVE_COOKIE)?.value;
+  if (activeChildId && UUID_RE.test(activeChildId)) {
+    const childCheck = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE id = $1 AND role = 'child' LIMIT 1`,
+      [activeChildId],
+    );
+    if (childCheck.rowCount && childCheck.rowCount > 0) {
+      return { childId: activeChildId, deviceId };
+    }
+  }
+
+  return { childId: res.rows[0].user_id, deviceId };
 }
