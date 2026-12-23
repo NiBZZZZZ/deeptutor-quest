@@ -22,6 +22,8 @@ const REAL_WORLD_IDS = new Set([
   "dm-critical-path",
   "eng-bottleneck-systems",
   "eng-constraint-forge",
+  "eng-coding-loops-sensors",
+  "math-fermi-estimation",
 ]);
 
 const FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [

@@ -7,8 +7,11 @@ import {
   getWeeklyGuildProgress,
   listChildProfiles,
   listOfflineMissions,
+  listParentPuzzles,
   loadChildProgressMap,
+  loadRecentTurnsForTrophies,
 } from "@/lib/progress-db";
+import { computeTrophiesFromTurns } from "@/session/trophies";
 import { isReviewDue } from "@/session/state-machine";
 import type { ChildProfile, ErrorCode, SkillNode } from "@/lib/types";
 
@@ -34,6 +37,7 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   bottleneck_miss: "Missed the slowest pipeline step",
   sunk_cost_fallacy: "Chased past cost instead of next odds",
   critical_path_slip: "Missed a blocking task dependency",
+  estimation_off_scale: "Estimate was far off scale",
 };
 
 function getErrorLabel(code: string): string {
@@ -164,6 +168,14 @@ export async function GET(req: NextRequest) {
       const recentSkill =
         devSkillsPracticed[0] ?? skillsProgress[0]?.title ?? null;
 
+      const devTrophies = computeTrophiesFromTurns(
+        store.turns.map((t) => ({
+          error_code: t.error_code ?? null,
+          correct: t.correct ?? null,
+        })),
+      );
+      const devTamed = devTrophies.tamed;
+
       return NextResponse.json({
         month_utc: monthUtc,
         child_id: devChild.id,
@@ -191,6 +203,11 @@ export async function GET(req: NextRequest) {
           honest_guessing_count: 0,
         },
         pending_missions: [],
+        parent_puzzles: [],
+        trophies_tamed: {
+          count: devTamed.length,
+          items: devTamed.slice(0, 6),
+        },
         guild_progress: {
           completed: weekCorrect,
           goal: 15,
@@ -240,6 +257,8 @@ export async function GET(req: NextRequest) {
       calibrationRes,
       missions,
       guildProgress,
+      parentPuzzles,
+      trophyTurns,
     ] = await Promise.all([
       pool.query(
         `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
@@ -348,7 +367,12 @@ export async function GET(req: NextRequest) {
       ),
       listOfflineMissions(pool, selectedChild.id),
       getWeeklyGuildProgress(pool),
+      listParentPuzzles(pool),
+      loadRecentTurnsForTrophies(pool, selectedChild.id),
     ]);
+
+    const allTrophies = computeTrophiesFromTurns(trophyTurns);
+    const tamedTrophies = allTrophies.tamed;
 
     const skillsProgress = Array.from(progressMap.entries()).map(
       ([node_id, state]) => ({
@@ -460,6 +484,11 @@ export async function GET(req: NextRequest) {
       at_risk_nodes: atRiskNodes,
       confidence_calibration: confidenceCalibration,
       pending_missions: pendingMissions,
+      parent_puzzles: parentPuzzles,
+      trophies_tamed: {
+        count: tamedTrophies.length,
+        items: tamedTrophies.slice(0, 6),
+      },
       guild_progress: guildProgress,
       top_errors: topErrors,
       recent_sessions: recentSessions,

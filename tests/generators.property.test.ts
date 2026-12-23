@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import skillGraphData from "@/curriculum/skill-graph.json";
+import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
@@ -18,6 +19,7 @@ const ALL_GENERATORS = {
   ...ROBOT_GENERATORS,
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
+  ...FERMI_GENERATORS,
 };
 
 describe("Track A generators property tests (500 seeds across Tiers 1-3)", () => {
@@ -116,9 +118,9 @@ describe("Track A generators property tests (500 seeds across Tiers 1-3)", () =>
     }
   });
 
-  it("covers all 40 skill_nodes with generators or >= 5 varied Track B cards", () => {
+  it("covers all 42 skill_nodes with generators or >= 5 varied Track B cards", () => {
     const nodes = skillGraphData as SkillNode[];
-    expect(nodes.length).toBe(40);
+    expect(nodes.length).toBe(42);
 
     for (const node of nodes) {
       if (node.track === "A") {

@@ -46,6 +46,7 @@ function turnLeft(dir: Dir): Dir {
 
 function computeTraceFrames(widget: RobotGridPayload): TraceFrame[] {
   const size = Math.max(1, widget.size);
+  const wallSet = new Set(widget.walls.map((w) => `${w.row},${w.col}`));
   const frames: TraceFrame[] = [
     { row: widget.start.row, col: widget.start.col, dir: widget.start.dir, cmdIndex: -1 },
   ];
@@ -53,54 +54,100 @@ function computeTraceFrames(widget: RobotGridPayload): TraceFrame[] {
   let col = widget.start.col;
   let dir: Dir = widget.start.dir;
 
+  const isBlocked = (r: number, c: number) =>
+    r < 0 || r >= size || c < 0 || c >= size || wallSet.has(`${r},${c}`);
+
   const pushMove = (steps: number, cmdIndex: number) => {
     const delta = DIR_DELTA[dir];
     for (let i = 0; i < steps; i++) {
       const nextR = row + delta.dr;
       const nextC = col + delta.dc;
-      if (nextR < 0 || nextR >= size || nextC < 0 || nextC >= size) break;
+      if (isBlocked(nextR, nextC)) break;
       row = nextR;
       col = nextC;
       frames.push({ row, col, dir, cmdIndex });
     }
   };
 
-  widget.commands.forEach((rawCmd, cmdIndex) => {
-    const cmd = rawCmd.trim().toUpperCase();
-    const repeatMatch = cmd.match(/^REPEAT\s+(\d+)\s*:\s*(.+)$/);
-    const count = repeatMatch ? Math.max(1, Number(repeatMatch[1])) : 1;
-    const inner = repeatMatch ? repeatMatch[2].trim() : cmd;
+  const execSingle = (rawInner: string, cmdIndex: number) => {
+    const inner = rawInner.trim().toUpperCase();
+    const delta = DIR_DELTA[dir];
+    const blocked = isBlocked(row + delta.dr, col + delta.dc);
 
-    for (let r = 0; r < count; r++) {
-      if (inner.includes("TURN RIGHT")) {
+    if (inner === "IF WALL AHEAD -> TURN RIGHT") {
+      if (blocked) {
         dir = turnRight(dir);
         frames.push({ row, col, dir, cmdIndex });
-      } else if (inner.includes("TURN LEFT")) {
+      }
+      return;
+    }
+    if (inner === "IF WALL AHEAD -> TURN LEFT") {
+      if (blocked) {
         dir = turnLeft(dir);
         frames.push({ row, col, dir, cmdIndex });
-      } else if (inner.includes("TURN AROUND")) {
-        dir = turnRight(turnRight(dir));
+      }
+      return;
+    }
+    if (inner === "IF CLEAR AHEAD -> FORWARD 1") {
+      if (!blocked) {
+        row += delta.dr;
+        col += delta.dc;
         frames.push({ row, col, dir, cmdIndex });
+      }
+      return;
+    }
+    if (inner.includes("TURN RIGHT")) {
+      dir = turnRight(dir);
+      frames.push({ row, col, dir, cmdIndex });
+    } else if (inner.includes("TURN LEFT")) {
+      dir = turnLeft(dir);
+      frames.push({ row, col, dir, cmdIndex });
+    } else if (inner.includes("TURN AROUND")) {
+      dir = turnRight(turnRight(dir));
+      frames.push({ row, col, dir, cmdIndex });
+    } else {
+      const forwardMatch = inner.match(/FORWARD\s+(\d+)/);
+      if (forwardMatch) {
+        pushMove(Number(forwardMatch[1]), cmdIndex);
       } else {
-        const forwardMatch = inner.match(/FORWARD\s+(\d+)/);
-        if (forwardMatch) {
-          pushMove(Number(forwardMatch[1]), cmdIndex);
-        } else {
-          const backMatch = inner.match(/(?:BACK|REVERSE)\s+(\d+)/);
-          if (backMatch) {
-            const steps = Number(backMatch[1]);
-            const delta = DIR_DELTA[dir];
-            for (let i = 0; i < steps; i++) {
-              const nextR = row - delta.dr;
-              const nextC = col - delta.dc;
-              if (nextR < 0 || nextR >= size || nextC < 0 || nextC >= size) break;
-              row = nextR;
-              col = nextC;
-              frames.push({ row, col, dir, cmdIndex });
-            }
+        const backMatch = inner.match(/(?:BACK|REVERSE)\s+(\d+)/);
+        if (backMatch) {
+          const steps = Number(backMatch[1]);
+          for (let i = 0; i < steps; i++) {
+            const nextR = row - delta.dr;
+            const nextC = col - delta.dc;
+            if (isBlocked(nextR, nextC)) break;
+            row = nextR;
+            col = nextC;
+            frames.push({ row, col, dir, cmdIndex });
           }
         }
       }
+    }
+  };
+
+  widget.commands.forEach((rawCmd, cmdIndex) => {
+    const cmd = rawCmd.trim().toUpperCase();
+    const bracketRepeat = cmd.match(/^REPEAT\s+(\d+)\s*:\s*\[(.+)\]$/);
+    if (bracketRepeat) {
+      const count = Math.max(1, Number(bracketRepeat[1]));
+      const innerCmds = bracketRepeat[2]
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      for (let r = 0; r < count; r++) {
+        for (const inner of innerCmds) {
+          execSingle(inner, cmdIndex);
+        }
+      }
+      return;
+    }
+
+    const repeatMatch = cmd.match(/^REPEAT\s+(\d+)\s*:\s*(.+)$/);
+    const count = repeatMatch ? Math.max(1, Number(repeatMatch[1])) : 1;
+    const inner = repeatMatch ? repeatMatch[2].trim() : cmd;
+    for (let r = 0; r < count; r++) {
+      execSingle(inner, cmdIndex);
     }
   });
 
@@ -271,6 +318,7 @@ export function RobotGridWidget({
                   const isBotHere = activeFrame
                     ? activeFrame.row === r && activeFrame.col === c
                     : isStart;
+                  const isGoal = widget.goal?.row === r && widget.goal?.col === c;
                   const botDir = activeFrame && isBotHere ? activeFrame.dir : widget.start.dir;
                   const isVisited = visitedTrail.has(`${r},${c}`) && !isBotHere;
 
@@ -300,16 +348,20 @@ export function RobotGridWidget({
                       aria-label={
                         isBotHere
                           ? `Tile ${tileLabel}, robot facing ${DIR_LABELS[botDir]}${isSelected ? ", selected" : ""}`
-                          : `Tile ${tileLabel}${isSelected ? ", selected" : ""}`
+                          : isGoal
+                            ? `Tile ${tileLabel}, goal star${isSelected ? ", selected" : ""}`
+                            : `Tile ${tileLabel}${isSelected ? ", selected" : ""}`
                       }
                       className={`relative flex h-12 w-full flex-col items-center justify-center rounded-xl border-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 sm:h-14 ${
                         isSelected
                           ? "border-indigo-600 bg-indigo-100 text-indigo-900 shadow-sm ring-2 ring-indigo-300"
-                          : isBotHere
-                            ? "border-emerald-400 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                            : isVisited
-                              ? "border-sky-300 bg-sky-50 text-sky-900"
-                              : "border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/50"
+                          : isGoal
+                            ? "border-amber-400 bg-amber-50 text-amber-900 shadow-sm ring-2 ring-amber-300/70"
+                            : isBotHere
+                              ? "border-emerald-400 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                              : isVisited
+                                ? "border-sky-300 bg-sky-50 text-sky-900"
+                                : "border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/50"
                       }`}
                     >
                       {isBotHere ? (
@@ -320,6 +372,15 @@ export function RobotGridWidget({
                             className="font-black text-emerald-700"
                           >
                             {DIR_ARROWS[botDir]}
+                          </span>
+                        </span>
+                      ) : isGoal ? (
+                        <span className="flex flex-col items-center leading-none">
+                          <span aria-hidden="true" className="text-base">
+                            ⭐
+                          </span>
+                          <span className="mt-0.5 text-[10px] font-bold text-amber-800">
+                            {tileLabel}
                           </span>
                         </span>
                       ) : (
@@ -339,16 +400,53 @@ export function RobotGridWidget({
         </div>
       </div>
 
+      {widget.choices && widget.choices.length > 0 && (
+        <div className="space-y-2 border-t border-slate-100 pt-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Choose the Fix
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {widget.choices.map((choice) => {
+              const isSelectedChoice =
+                selectedAnswer?.trim().toLowerCase() === choice.trim().toLowerCase();
+              return (
+                <button
+                  key={choice}
+                  type="button"
+                  onClick={() => onSelectAnswer(choice)}
+                  aria-pressed={isSelectedChoice}
+                  className={`min-h-11 rounded-xl border-2 px-3 py-2 text-left text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                    isSelectedChoice
+                      ? "border-indigo-600 bg-indigo-100 text-indigo-900 shadow-sm"
+                      : "border-slate-200 bg-slate-50 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50"
+                  }`}
+                >
+                  {choice}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-center text-xs font-medium text-slate-600">
         <span>
           {activeFrame
             ? `Tracing: ${String.fromCharCode(65 + activeFrame.row)}${activeFrame.col + 1} facing ${DIR_LABELS[activeFrame.dir]}`
-            : "Tap the tile where the robot finishes!"}
+            : widget.choices?.length
+              ? "Pick the single fix that reaches the goal star!"
+              : "Tap the tile where the robot finishes!"}
         </span>
         <span className="inline-flex items-center gap-1 text-slate-500">
           <span aria-hidden="true">🤖{DIR_ARROWS[widget.start.dir]}</span>
           Start ({DIR_LABELS[widget.start.dir]})
         </span>
+        {widget.goal && (
+          <span className="inline-flex items-center gap-1 text-amber-700">
+            <span aria-hidden="true">⭐</span>
+            Goal
+          </span>
+        )}
         {widget.walls.length > 0 && (
           <span className="inline-flex items-center gap-1 text-slate-500">
             <span aria-hidden="true">🧱</span>

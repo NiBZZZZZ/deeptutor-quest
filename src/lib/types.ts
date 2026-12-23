@@ -19,6 +19,7 @@ export const ErrorCodeSchema = z.enum([
   "bottleneck_miss",
   "sunk_cost_fallacy",
   "critical_path_slip",
+  "estimation_off_scale",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -119,6 +120,25 @@ export type WidgetPayload =
       start: { row: number; col: number; dir: "N" | "E" | "S" | "W" };
       walls: Array<{ row: number; col: number }>;
       commands: string[];
+      prompt: string;
+      goal?: { row: number; col: number };
+      choices?: string[];
+      mode?: "trace" | "debug_fix";
+    }
+  | {
+      kind: "fermi_builder";
+      scenario: string;
+      unit: string;
+      steps: Array<{
+        id: string;
+        label: string;
+        unit: string;
+        min: number;
+        max: number;
+        step: number;
+        default_value: number;
+        anchor_hint: string;
+      }>;
       prompt: string;
     }
   | {
@@ -237,6 +257,8 @@ export interface CanonicalAnswer {
   sign_distractor?: number;
   allow_unreduced?: boolean;
   unit?: string;
+  min_acceptable?: number;
+  max_acceptable?: number;
 }
 
 export interface GeneratorOutput {
@@ -291,7 +313,7 @@ export const TutorTurnRequestSchema = z.object({
   boss_target_node_id: z.string().min(1).optional(),
   confidence: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   reflection_tag: z.string().max(60).optional(),
-  card_mode: z.enum(["solve", "teach_rookie", "recharge"]).optional(),
+  card_mode: z.enum(["solve", "teach_rookie", "recharge", "gauntlet"]).optional(),
   debate_round: z.union([z.literal(1), z.literal(2)]).optional(),
   prior_objection: z.string().max(600).optional(),
   request_hint: z.boolean().optional(),

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePairedChild } from "@/admin/auth";
 import skillGraphData from "@/curriculum/skill-graph.json";
+import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
@@ -25,6 +26,7 @@ const TRACK_A_GENERATORS = {
   ...ROBOT_GENERATORS,
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
+  ...FERMI_GENERATORS,
 };
 
 function sanitizePublicWidget(widget: WidgetPayload): WidgetPayload {
@@ -67,6 +69,14 @@ export async function GET(req: NextRequest) {
     const prevSeed = req.nextUrl.searchParams.get("prev_seed") ?? undefined;
     const tierParam = req.nextUrl.searchParams.get("tier");
     const modeParam = req.nextUrl.searchParams.get("mode");
+    const excludeDomainsParam = req.nextUrl.searchParams.get("exclude_domains");
+    const excludedDomains = new Set(
+      (excludeDomainsParam ?? "")
+        .split(",")
+        .map((d) => d.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const isGauntletMode = modeParam === "gauntlet";
     const isBoss = req.nextUrl.searchParams.get("boss") === "true";
     const bossShieldParam = req.nextUrl.searchParams.get("boss_shield");
     const bossShield: 1 | 2 | 3 | undefined =
@@ -82,19 +92,27 @@ export async function GET(req: NextRequest) {
       isDiagnosticProbe: boolean;
     } | null = null;
 
-    if (modeParam === "auto" || (!requestedNodeId && !bossShield)) {
+    if (modeParam === "auto" || (!requestedNodeId && !bossShield && !isGauntletMode)) {
       const maxMinutes = Number(process.env.DAILY_MAX_MINUTES ?? 25);
       if (isDevMemoryMode()) {
         const store = getDevStore();
         const arcPhase = computeArcPhase(store.activeSeconds, maxMinutes);
+        const recentNodeIds: string[] = [];
+        for (let i = store.turns.length - 1; i >= 0 && recentNodeIds.length < 6; i -= 1) {
+          const nid = store.turns[i]?.node_id;
+          if (nid && !recentNodeIds.includes(nid)) {
+            recentNodeIds.push(nid);
+          }
+        }
         recommended = pickNextRecommendedNode({
           arcPhase,
           nodes: NODES,
           progressMap: store.progress,
+          recentNodeIds,
         });
       } else {
         const pool = getPool();
-        const [progressMap, sessionRes] = await Promise.all([
+        const [progressMap, sessionRes, recentTurnsRes] = await Promise.all([
           loadChildProgressMap(pool, childId),
           pool.query<{ active_seconds: number }>(
             `SELECT active_seconds
@@ -104,19 +122,46 @@ export async function GET(req: NextRequest) {
              LIMIT 1`,
             [childId],
           ),
+          pool.query<{ node_id: string }>(
+            `SELECT t.node_id
+             FROM transcript_turns t
+             JOIN sessions s ON s.id = t.session_id
+             WHERE s.child_id = $1 AND t.node_id IS NOT NULL
+             ORDER BY t.created_at DESC
+             LIMIT 24`,
+            [childId],
+          ),
         ]);
+        const recentNodeIds: string[] = [];
+        for (const row of recentTurnsRes.rows) {
+          if (row.node_id && !recentNodeIds.includes(row.node_id)) {
+            recentNodeIds.push(row.node_id);
+            if (recentNodeIds.length >= 6) break;
+          }
+        }
         const activeSeconds = sessionRes.rows[0]?.active_seconds ?? 0;
         const arcPhase: ArcPhase = computeArcPhase(activeSeconds, maxMinutes);
         recommended = pickNextRecommendedNode({
           arcPhase,
           nodes: NODES,
           progressMap,
+          recentNodeIds,
         });
       }
     }
 
-    const effectiveRequestedId =
-      modeParam === "auto" && recommended
+    let gauntletNode: SkillNode | null = null;
+    if (isGauntletMode) {
+      const candidates = NODES.filter(
+        (n) => !excludedDomains.has(n.domain_tag.toLowerCase()),
+      );
+      const poolList = candidates.length > 0 ? candidates : NODES;
+      gauntletNode = poolList[Math.floor(Math.random() * poolList.length)] ?? NODES[0];
+    }
+
+    const effectiveRequestedId = isGauntletMode && gauntletNode
+      ? gauntletNode.id
+      : modeParam === "auto" && recommended
         ? recommended.nodeId
         : requestedNodeId ?? recommended?.nodeId ?? null;
 

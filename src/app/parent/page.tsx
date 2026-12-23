@@ -57,6 +57,19 @@ interface SummaryResponse {
     child_note?: string | null;
     created_at?: string;
   }>;
+  parent_puzzles?: Array<{
+    id: string;
+    template: string;
+    payload?: {
+      question?: string;
+      options?: string[];
+    };
+    creator_name?: string;
+  }>;
+  trophies_tamed?: Array<{
+    code: string;
+    label: string;
+  }>;
   guild_progress?: {
     completed: number;
     goal: number;
@@ -157,6 +170,12 @@ export default function ParentDashboardPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [approvingMissionId, setApprovingMissionId] = useState<string | null>(null);
   const [missionMsg, setMissionMsg] = useState<string | null>(null);
+  const [newMissionPrompt, setNewMissionPrompt] = useState("");
+  const [creatingMission, setCreatingMission] = useState(false);
+  const [puzzleGuesses, setPuzzleGuesses] = useState<Record<string, string>>({});
+  const [puzzleReactions, setPuzzleReactions] = useState<Record<string, string>>({});
+  const [solvingPuzzleId, setSolvingPuzzleId] = useState<string | null>(null);
+  const [puzzleMsg, setPuzzleMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -273,6 +292,67 @@ export default function ParentDashboardPage() {
       await loadDashboard(selectedChildId);
     } finally {
       setApprovingMissionId(null);
+    }
+  }
+
+  async function handleCreateMission() {
+    const prompt = newMissionPrompt.trim();
+    if (!prompt || !selectedChildId) return;
+    setMissionMsg(null);
+    setCreatingMission(true);
+    try {
+      const res = await fetch("/api/missions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "create_mission",
+          child_id: selectedChildId,
+          prompt,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMissionMsg(data.error ?? "Could not send field mission.");
+        return;
+      }
+      setNewMissionPrompt("");
+      setMissionMsg("Field mission sent!");
+      await loadDashboard(selectedChildId);
+    } finally {
+      setCreatingMission(false);
+    }
+  }
+
+  async function handleSolveParentPuzzle(puzzleId: string) {
+    const guess = (puzzleGuesses[puzzleId] ?? "").trim();
+    if (!guess) {
+      setPuzzleMsg("Enter or tap your guess first.");
+      return;
+    }
+    setPuzzleMsg(null);
+    setSolvingPuzzleId(puzzleId);
+    try {
+      const res = await fetch("/api/studio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "solve_puzzle",
+          puzzle_id: puzzleId,
+          guess,
+          reaction: puzzleReactions[puzzleId] || undefined,
+        }),
+      });
+      const data = (await res.json()) as { correct?: boolean; error?: string };
+      if (!res.ok) {
+        setPuzzleMsg(data.error ?? "Could not submit your guess.");
+        return;
+      }
+      setPuzzleMsg(
+        data.correct ? "You solved it! Reaction sent." : "Nice try! Reaction sent.",
+      );
+      await loadDashboard(selectedChildId);
+    } finally {
+      setSolvingPuzzleId(null);
     }
   }
 
@@ -613,6 +693,123 @@ export default function ParentDashboardPage() {
             </p>
           </section>
 
+          {/* Tricks Tamed compact badge strip */}
+          {summary?.trophies_tamed && summary.trophies_tamed.length > 0 && (
+            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+                🏆 Tricks Tamed ({summary.trophies_tamed.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {summary.trophies_tamed.map((t) => (
+                  <span
+                    key={t.code}
+                    className="rounded-full border border-emerald-300 bg-white px-3 py-1 text-xs font-bold text-emerald-900"
+                  >
+                    🏅 {t.label}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Stump-the-Parent interactive card */}
+          {summary?.parent_puzzles && summary.parent_puzzles.length > 0 && (
+            <section className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-5">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-amber-800">
+                  Stump-the-Parent Challenge
+                </p>
+                <p className="text-xs text-amber-900/80">
+                  Solve a puzzle made by {activeProfile?.display_name ?? "your kid"} and send a reaction!
+                </p>
+              </div>
+              {puzzleMsg && (
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
+                  {puzzleMsg}
+                </p>
+              )}
+              <div className="space-y-3">
+                {summary.parent_puzzles.map((p) => {
+                  const options = p.payload?.options ?? [];
+                  const reaction = puzzleReactions[p.id] ?? "";
+                  return (
+                    <div
+                      key={p.id}
+                      className="space-y-2.5 rounded-xl border border-amber-200 bg-white p-4"
+                    >
+                      <p className="text-sm font-bold text-slate-900">
+                        {p.payload?.question ?? `Puzzle (${p.template})`}
+                      </p>
+                      {options.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {options.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                setPuzzleGuesses((prev) => ({ ...prev, [p.id]: opt }))
+                              }
+                              className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${
+                                puzzleGuesses[p.id] === opt
+                                  ? "border-indigo-600 bg-indigo-600 text-white"
+                                  : "border-slate-300 bg-slate-50 text-slate-800"
+                              }`}
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={puzzleGuesses[p.id] ?? ""}
+                          onChange={(e) =>
+                            setPuzzleGuesses((prev) => ({
+                              ...prev,
+                              [p.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Type your guess..."
+                          className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
+                        />
+                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          "Whoa, you got me!",
+                          "Clever trap!",
+                          "So fun—make another!",
+                        ].map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() =>
+                              setPuzzleReactions((prev) => ({ ...prev, [p.id]: chip }))
+                            }
+                            className={`min-h-11 rounded-full border px-3 text-xs font-semibold ${
+                              reaction === chip
+                                ? "border-amber-500 bg-amber-500 text-white"
+                                : "border-slate-200 bg-slate-50 text-slate-700"
+                            }`}
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={solvingPuzzleId === p.id}
+                        onClick={() => void handleSolveParentPuzzle(p.id)}
+                        className="min-h-11 rounded-xl bg-amber-600 px-4 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+                      >
+                        {solvingPuzzleId === p.id ? "Sending..." : "Submit Guess"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Learning Pulse Highlights: Guild Goal, Shields Due, Confidence & Field Missions */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
@@ -718,6 +915,44 @@ export default function ParentDashboardPage() {
                     No field missions waiting for approval.
                   </p>
                 )}
+
+                <div className="space-y-2 border-t border-slate-100 pt-3">
+                  <p className="text-xs font-bold text-slate-700">
+                    Send Field Mission
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      "Play the Fool: spot a sneaky excuse at dinner!",
+                      "Spot 1 sneaky ad or commercial trick!",
+                    ].map((starter) => (
+                      <button
+                        key={starter}
+                        type="button"
+                        onClick={() => setNewMissionPrompt(starter)}
+                        className="min-h-11 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                      >
+                        {starter}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="text"
+                      value={newMissionPrompt}
+                      onChange={(e) => setNewMissionPrompt(e.target.value)}
+                      placeholder="Write a real-world mission..."
+                      className="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      disabled={creatingMission || !newMissionPrompt.trim()}
+                      onClick={() => void handleCreateMission()}
+                      className="min-h-11 shrink-0 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+                    >
+                      {creatingMission ? "Sending..." : "Send"}
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
           </div>

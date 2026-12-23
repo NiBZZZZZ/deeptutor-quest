@@ -22,6 +22,29 @@ export function evaluateDeterministic(params: {
   if (canonical.kind === "number") {
     const expected = Number(canonical.value);
     const actual = normalizeNumericAnswer(submitted, canonical.unit);
+    if (
+      canonical.min_acceptable !== undefined &&
+      canonical.max_acceptable !== undefined
+    ) {
+      if (
+        actual !== null &&
+        actual >= canonical.min_acceptable &&
+        actual <= canonical.max_acceptable
+      ) {
+        return {
+          correct: true,
+          error_code: null,
+          canonical_answer: canonical.value,
+          static_hint: null,
+        };
+      }
+      return {
+        correct: false,
+        error_code: "estimation_off_scale",
+        canonical_answer: canonical.value,
+        static_hint: staticHints.estimation_off_scale ?? staticHints.default,
+      };
+    }
     if (actual !== null && actual === expected) {
       return {
         correct: true,

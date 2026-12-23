@@ -89,6 +89,10 @@ export const GLOSSARY: Record<string, string> = {
   logos: "Persuading someone using clear facts, numbers, and step-by-step logic.",
   ethos: "Persuading someone by showing honesty, skill, and trustworthy good sense.",
   pathos: "Persuading someone by connecting with real feelings, empathy, and care.",
+  sensor: "A detector on a robot or device that notices something nearby, like a wall.",
+  "fermi estimate": "Breaking a huge question into small, sensible guesses and multiplying them.",
+  "order of magnitude": "Roughly how big a number is—like tens, hundreds, or thousands.",
+  gauntlet: "A mixed challenge of mystery trials from different skills with no hints.",
 };
 
 export function lookupGlossaryWord(raw: string): { term: string; definition: string } | null {

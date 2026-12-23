@@ -29,6 +29,7 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   bottleneck_miss: "Upgraded a non-bottleneck station",
   sunk_cost_fallacy: "Chased past losses",
   critical_path_slip: "Summed parallel tasks linearly",
+  estimation_off_scale: "Estimate was far off scale",
 };
 
 function getErrorLabel(code: string): string {

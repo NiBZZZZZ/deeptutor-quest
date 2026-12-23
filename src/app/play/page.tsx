@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { CampaignBanner } from "@/components/CampaignBanner";
 import { GuardianBossBanner } from "@/components/GuardianBossBanner";
+import { PuzzleStudioModal } from "@/components/PuzzleStudioModal";
 import { QuestMap } from "@/components/QuestMap";
+import { TrophyCaseModal } from "@/components/TrophyCaseModal";
 import { RubricChecklist } from "@/components/track-b/RubricChecklist";
 import { ScaffoldedResponse } from "@/components/track-b/ScaffoldedResponse";
 import { PushToTalkInput } from "@/components/voice/PushToTalkInput";
@@ -14,6 +17,7 @@ import {
   TruthIslandWidget,
   VennLogicWidget,
 } from "@/components/widgets/CriticalThinkingWidgets";
+import { FermiBuilderWidget } from "@/components/widgets/FermiBuilderWidget";
 import { FractionRemainderSlots } from "@/components/widgets/FractionRemainderSlots";
 import { LogicDeductionGrid } from "@/components/widgets/LogicDeductionGrid";
 import { NumberLineBarModel } from "@/components/widgets/NumberLineBarModel";
@@ -166,6 +170,74 @@ export default function PlayPage() {
   const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
   const [challengeSentMsg, setChallengeSentMsg] = useState<string | null>(null);
 
+  // Studio, Trophy Case, Story Campaign & Blind Gauntlet
+  const [showStudio, setShowStudio] = useState(false);
+  const [showTrophies, setShowTrophies] = useState(false);
+  const [campaignData, setCampaignData] = useState<{
+    campaign: {
+      id: string;
+      title: string;
+      theme: string;
+      chapters: Array<{
+        chapter: number;
+        title: string;
+        intro: string;
+        cliffhanger: string;
+        eligible_node_ids: string[];
+      }>;
+    };
+    progress: { current_chapter: number; chapters_completed: number };
+  } | null>(null);
+  const [gauntletActive, setGauntletActive] = useState(false);
+  const [gauntletDomains, setGauntletDomains] = useState<string[]>([]);
+  const [gauntletScore, setGauntletScore] = useState(0);
+  const [gauntletSummary, setGauntletSummary] = useState<{
+    score: number;
+    domains: string[];
+    xp_awarded: number;
+    already_claimed_today: boolean;
+  } | null>(null);
+
+  async function loadCampaign() {
+    try {
+      const res = await fetch("/api/campaigns");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.campaign && data?.progress) {
+        setCampaignData({
+          campaign: data.campaign,
+          progress: {
+            current_chapter: data.progress.current_chapter ?? 1,
+            chapters_completed:
+              data.progress.chapters_completed ?? data.progress.completed_chapters ?? 0,
+          },
+        });
+      }
+    } catch {
+      // Optional campaign layer.
+    }
+  }
+
+  async function startGauntlet() {
+    setGauntletActive(true);
+    setGauntletDomains([]);
+    setGauntletScore(0);
+    setGauntletSummary(null);
+    setViewMode("play");
+    setSolved(false);
+    setFeedback(null);
+    setAnswer("");
+    try {
+      const res = await fetch("/api/session/next-card?mode=gauntlet");
+      if (!res.ok) return;
+      const data = (await res.json()) as ActiveCardResponse;
+      setActiveCard(data);
+      setActiveNodeId(data.node.id);
+    } catch {
+      setGauntletActive(false);
+    }
+  }
+
   // Placement quest state
   const [showPlacement, setShowPlacement] = useState(false);
   const [placementCards, setPlacementCards] = useState<PlacementCard[]>([]);
@@ -178,6 +250,7 @@ export default function PlayPage() {
   const [placementSummary, setPlacementSummary] = useState<PlacementSummary | null>(null);
 
   async function loadMissions() {
+    void loadCampaign();
     try {
       const res = await fetch("/api/missions");
       if (!res.ok) return;
@@ -528,7 +601,7 @@ export default function PlayPage() {
   }
 
   async function requestHint() {
-    if (!activeCard || submitting || solved || isBossAttempt || hintCount >= 2) return;
+    if (!activeCard || submitting || solved || isBossAttempt || gauntletActive || hintCount >= 2) return;
     setSubmitting(true);
     try {
       const res = await fetch("/api/tutor/turn", {
@@ -586,7 +659,7 @@ export default function PlayPage() {
           boss_target_node_id: bossTargetNodeId ?? undefined,
           confidence,
           reflection_tag: reflectionTag,
-          card_mode: activeMode,
+          card_mode: gauntletActive ? "gauntlet" : activeMode,
           ...(isDebateMode && steelmanCleared ? { debate_round: debateRound } : {}),
           ...(isDebateMode && steelmanCleared && debateRound === 2 && debateObjection
             ? { prior_objection: debateObjection }
@@ -655,11 +728,102 @@ export default function PlayPage() {
       }
 
       if (data.correct) {
+        if (gauntletActive) {
+          const nextScore = gauntletScore + 1;
+          const nextDomains = [...gauntletDomains, activeCard.node.domain_tag];
+          setGauntletScore(nextScore);
+          setGauntletDomains(nextDomains);
+          if (nextDomains.length < 3) {
+            const nextRes = await fetch(
+              `/api/session/next-card?mode=gauntlet&exclude_domains=${encodeURIComponent(nextDomains.join(","))}`,
+            );
+            if (nextRes.ok) {
+              const nextData = (await nextRes.json()) as ActiveCardResponse;
+              setActiveCard(nextData);
+              setActiveNodeId(nextData.node.id);
+              setAnswer("");
+              setFeedback(null);
+              setSolved(false);
+              setWalkthrough(false);
+              return;
+            }
+          } else {
+            const gRes = await fetch("/api/gauntlet", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ domains: nextDomains, score: nextScore }),
+            });
+            const gData = gRes.ok
+              ? ((await gRes.json()) as {
+                  xp_awarded?: number;
+                  already_claimed_today?: boolean;
+                })
+              : {};
+            const gXp = gData.xp_awarded ?? 0;
+            if (gXp > 0) {
+              setActiveChild((prev) => (prev ? { ...prev, xp: prev.xp + gXp } : prev));
+            }
+            setGauntletSummary({
+              score: nextScore,
+              domains: nextDomains,
+              xp_awarded: gXp,
+              already_claimed_today: Boolean(gData.already_claimed_today),
+            });
+            return;
+          }
+        }
         setSolved(true);
         setWalkthrough(false);
         setBossBlocked(false);
         setHintCount(0);
         setSessionSolvedCount((c) => c + 1);
+        if (!gauntletActive && campaignData) {
+          const chNum = campaignData.progress.current_chapter;
+          const ch = campaignData.campaign.chapters.find((c) => c.chapter === chNum);
+          if (ch && ch.eligible_node_ids.includes(activeCard.node.id)) {
+            fetch("/api/campaigns", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                campaign_id: campaignData.campaign.id,
+                chapter: chNum,
+                node_id: activeCard.node.id,
+              }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then(
+                (cData: {
+                  progress?: { current_chapter?: number; chapters_completed?: number };
+                  xp_awarded?: number;
+                } | null) => {
+                  if (cData?.progress) {
+                    setCampaignData((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            progress: {
+                              current_chapter:
+                                cData.progress!.current_chapter ?? prev.progress.current_chapter,
+                              chapters_completed:
+                                cData.progress!.chapters_completed ??
+                                prev.progress.chapters_completed,
+                            },
+                          }
+                        : prev,
+                    );
+                  }
+                  if (typeof cData?.xp_awarded === "number" && cData.xp_awarded > 0) {
+                    setActiveChild((prev) =>
+                      prev ? { ...prev, xp: prev.xp + cData.xp_awarded! } : prev,
+                    );
+                  }
+                },
+              )
+              .catch(() => {
+                // Ignore transient network errors.
+              });
+          }
+        }
         if (activeChallengeId) {
           const completedId = activeChallengeId;
           setActiveChallengeId(null);
@@ -746,6 +910,7 @@ export default function PlayPage() {
         wKind === "odds_compare" ||
         wKind === "constraint_forge" ||
         wKind === "rookie_bot" ||
+        wKind === "fermi_builder" ||
         (activeWidget?.kind === "real_world_card" &&
           (activeWidget.variant === "deal_compare" ||
             activeWidget.variant === "growth_race" ||
@@ -764,6 +929,7 @@ export default function PlayPage() {
         wKind === "odds_compare" ||
         wKind === "constraint_forge" ||
         wKind === "rookie_bot" ||
+        wKind === "fermi_builder" ||
         (activeWidget?.kind === "real_world_card" &&
           (activeWidget.variant === "deal_compare" ||
             activeWidget.variant === "growth_race" ||
@@ -1081,7 +1247,21 @@ export default function PlayPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowStudio(true)}
+            className="min-h-11 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+          >
+            🛠️ Studio
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTrophies(true)}
+            className="min-h-11 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
+          >
+            🏆 Trophies
+          </button>
           <span
             className={`rounded-full px-3 py-1.5 text-xs font-bold ${
               remainingSeconds <= 300
@@ -1124,6 +1304,47 @@ export default function PlayPage() {
 
       {viewMode === "map" ? (
         <div className="space-y-4">
+          {campaignData && (() => {
+            const chNum = campaignData.progress.current_chapter;
+            const ch =
+              campaignData.campaign.chapters.find((c) => c.chapter === chNum) ??
+              campaignData.campaign.chapters[0];
+            if (!ch) return null;
+            return (
+              <CampaignBanner
+                campaign={{
+                  id: campaignData.campaign.id,
+                  title: campaignData.campaign.title,
+                  currentChapter: chNum,
+                  intro: ch.intro,
+                  eligibleNodeId: ch.eligible_node_ids[0] ?? NODES[0].id,
+                }}
+                onStartChapter={(eligibleNodeId) => {
+                  setGauntletActive(false);
+                  void loadCard(eligibleNodeId);
+                }}
+              />
+            );
+          })()}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-900 to-indigo-900 p-4 text-white">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-300">
+                Mixed Domain Challenge
+              </p>
+              <p className="text-sm font-bold">
+                Blind Mixed Gauntlet — 3 Mystery Trials, No Skill Labels, No Hints
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void startGauntlet()}
+              className="min-h-11 rounded-xl bg-amber-400 px-4 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+            >
+              ⚔️ Start Gauntlet
+            </button>
+          </div>
+
           {(pendingMission || challenges.length > 0) && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {pendingMission && (
@@ -1201,7 +1422,9 @@ export default function PlayPage() {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
-                    {activeCard.node.title}
+                    {gauntletActive
+                      ? `Mystery Trial ${gauntletDomains.length + 1} of 3`
+                      : activeCard.node.title}
                   </p>
                   {activeMode === "teach_rookie" && (
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
@@ -1374,6 +1597,13 @@ export default function PlayPage() {
                 widget={activeCard.widget as Extract<WidgetPayload, { kind: "rookie_bot" }>}
                 selectedAnswer={answer}
                 onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "fermi_builder" && (
+              <FermiBuilderWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "fermi_builder" }>}
+                onChangeValue={setAnswer}
               />
             )}
 
@@ -1658,6 +1888,52 @@ export default function PlayPage() {
             )}
           </section>
         )
+      )}
+
+      {showStudio && (
+        <PuzzleStudioModal
+          open={showStudio}
+          siblings={children.filter((c) => c.id !== activeChild?.id)}
+          onClose={() => setShowStudio(false)}
+          onCreated={(xp) => {
+            if (typeof xp === "number" && xp > 0) {
+              setActiveChild((prev) => (prev ? { ...prev, xp: prev.xp + xp } : prev));
+            }
+          }}
+        />
+      )}
+
+      {showTrophies && (
+        <TrophyCaseModal open={showTrophies} onClose={() => setShowTrophies(false)} />
+      )}
+
+      {gauntletSummary && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-3xl bg-white p-6 text-center shadow-xl">
+            <span className="text-5xl">⚔️</span>
+            <h2 className="text-2xl font-bold text-slate-900">Gauntlet Complete!</h2>
+            <p className="text-sm text-slate-700">
+              You conquered <strong>{gauntletSummary.score} / 3</strong> mystery trials across:{" "}
+              <strong>{gauntletSummary.domains.join(", ")}</strong>.
+            </p>
+            {gauntletSummary.xp_awarded > 0 && (
+              <p className="text-sm font-bold text-emerald-700">
+                +{gauntletSummary.xp_awarded} XP earned!
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setGauntletSummary(null);
+                setGauntletActive(false);
+                setViewMode("map");
+              }}
+              className="min-h-12 w-full rounded-xl bg-indigo-600 text-sm font-bold text-white hover:bg-indigo-700"
+            >
+              Back to Quest Map
+            </button>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -329,7 +329,411 @@ export function generateRobotDebug(cardSeed: string, tier: 1 | 2 | 3 = 1): Gener
   };
 }
 
+function simulateExtendedSafe(
+  start: BotState,
+  commands: readonly string[],
+  size: number,
+  walls: readonly { row: number; col: number }[],
+): {
+  end: BotState;
+  visited: Set<string>;
+  walkthrough: string[];
+  wallSensorTriggered: boolean;
+} | null {
+  const wallSet = new Set(walls.map((w) => tileKey(w.row, w.col)));
+  let state: BotState = { ...start };
+  const visited = new Set<string>([tileKey(start.row, start.col)]);
+  const walkthrough: string[] = [
+    `Start at ${tileLabel(start.row, start.col)} facing ${DIR_LABEL[start.dir]}.`,
+  ];
+  let wallSensorTriggered = false;
+
+  const isBlocked = (row: number, col: number): boolean =>
+    !inBounds(row, col, size) || wallSet.has(tileKey(row, col));
+
+  const execSingle = (rawCmd: string, stepLabel: string): boolean => {
+    const cmd = rawCmd.trim().toUpperCase();
+    const { dr, dc } = DIR_DELTA[state.dir];
+    const aheadRow = state.row + dr;
+    const aheadCol = state.col + dc;
+    const blocked = isBlocked(aheadRow, aheadCol);
+    const actualWall = inBounds(aheadRow, aheadCol, size) && wallSet.has(tileKey(aheadRow, aheadCol));
+
+    if (cmd === "IF WALL AHEAD -> TURN RIGHT") {
+      if (blocked) {
+        if (actualWall) wallSensorTriggered = true;
+        state = { ...state, dir: turnRight(state.dir) };
+        walkthrough.push(
+          `${stepLabel} (${cmd}): wall/edge ahead, turned right to face ${DIR_LABEL[state.dir]} at ${tileLabel(state.row, state.col)}.`,
+        );
+      } else {
+        walkthrough.push(
+          `${stepLabel} (${cmd}): path ahead is clear, kept facing ${DIR_LABEL[state.dir]}.`,
+        );
+      }
+      return true;
+    }
+
+    if (cmd === "IF WALL AHEAD -> TURN LEFT") {
+      if (blocked) {
+        if (actualWall) wallSensorTriggered = true;
+        state = { ...state, dir: turnLeft(state.dir) };
+        walkthrough.push(
+          `${stepLabel} (${cmd}): wall/edge ahead, turned left to face ${DIR_LABEL[state.dir]} at ${tileLabel(state.row, state.col)}.`,
+        );
+      } else {
+        walkthrough.push(
+          `${stepLabel} (${cmd}): path ahead is clear, kept facing ${DIR_LABEL[state.dir]}.`,
+        );
+      }
+      return true;
+    }
+
+    if (cmd === "IF CLEAR AHEAD -> FORWARD 1") {
+      if (!blocked) {
+        state = { row: aheadRow, col: aheadCol, dir: state.dir };
+        visited.add(tileKey(state.row, state.col));
+        walkthrough.push(
+          `${stepLabel} (${cmd}): clear ahead, moved to ${tileLabel(state.row, state.col)}.`,
+        );
+      } else {
+        if (actualWall) wallSensorTriggered = true;
+        walkthrough.push(
+          `${stepLabel} (${cmd}): blocked ahead, stayed at ${tileLabel(state.row, state.col)}.`,
+        );
+      }
+      return true;
+    }
+
+    if (cmd === "TURN RIGHT") {
+      state = { ...state, dir: turnRight(state.dir) };
+      walkthrough.push(
+        `${stepLabel} (${cmd}): now facing ${DIR_LABEL[state.dir]} at ${tileLabel(state.row, state.col)}.`,
+      );
+      return true;
+    }
+
+    if (cmd === "TURN LEFT") {
+      state = { ...state, dir: turnLeft(state.dir) };
+      walkthrough.push(
+        `${stepLabel} (${cmd}): now facing ${DIR_LABEL[state.dir]} at ${tileLabel(state.row, state.col)}.`,
+      );
+      return true;
+    }
+
+    const fwdMatch = cmd.match(/^FORWARD\s+(\d+)$/);
+    if (fwdMatch) {
+      const steps = Number(fwdMatch[1]);
+      for (let i = 0; i < steps; i += 1) {
+        const nextR = state.row + dr;
+        const nextC = state.col + dc;
+        if (isBlocked(nextR, nextC)) {
+          return false;
+        }
+        state = { row: nextR, col: nextC, dir: state.dir };
+        visited.add(tileKey(state.row, state.col));
+      }
+      walkthrough.push(
+        `${stepLabel} (${cmd}): moved to ${tileLabel(state.row, state.col)} facing ${DIR_LABEL[state.dir]}.`,
+      );
+      return true;
+    }
+
+    return false;
+  };
+
+  for (let idx = 0; idx < commands.length; idx += 1) {
+    const raw = commands[idx].trim().toUpperCase();
+    const bracketRepeat = raw.match(/^REPEAT\s+(\d+)\s*:\s*\[(.+)\]$/);
+    if (bracketRepeat) {
+      const count = Math.max(1, Number(bracketRepeat[1]));
+      const innerCmds = bracketRepeat[2]
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      for (let r = 0; r < count; r += 1) {
+        for (let j = 0; j < innerCmds.length; j += 1) {
+          if (!execSingle(innerCmds[j], `Step ${idx + 1}.${r + 1}`)) {
+            return null;
+          }
+        }
+      }
+      continue;
+    }
+
+    const singleRepeat = raw.match(/^REPEAT\s+(\d+)\s*:\s*(.+)$/);
+    if (singleRepeat) {
+      const count = Math.max(1, Number(singleRepeat[1]));
+      const inner = singleRepeat[2].trim();
+      for (let r = 0; r < count; r += 1) {
+        if (!execSingle(inner, `Step ${idx + 1}.${r + 1}`)) {
+          return null;
+        }
+      }
+      continue;
+    }
+
+    if (!execSingle(raw, `Step ${idx + 1}`)) {
+      return null;
+    }
+  }
+
+  return { end: state, visited, walkthrough, wallSensorTriggered };
+}
+
+interface DebugFixScenario {
+  start: BotState;
+  walls: Array<{ row: number; col: number }>;
+  goal: { row: number; col: number };
+  commands: string[];
+  choices: Array<{ label: string; lineIndex: number; replacement: string }>;
+}
+
+const DEBUG_FIX_SCENARIOS: DebugFixScenario[] = [
+  {
+    start: { row: 2, col: 0, dir: "E" },
+    walls: [{ row: 2, col: 2 }],
+    goal: { row: 0, col: 1 },
+    commands: [
+      "FORWARD 1",
+      "IF WALL AHEAD -> TURN RIGHT",
+      "REPEAT 2: FORWARD 1",
+    ],
+    choices: [
+      { label: "Line 2: change TURN RIGHT to TURN LEFT", lineIndex: 1, replacement: "IF WALL AHEAD -> TURN LEFT" },
+      { label: "Line 1: change FORWARD 1 to FORWARD 2", lineIndex: 0, replacement: "FORWARD 2" },
+      { label: "Line 3: change REPEAT 2: FORWARD 1 to REPEAT 3: FORWARD 1", lineIndex: 2, replacement: "REPEAT 3: FORWARD 1" },
+      { label: "Line 2: change IF WALL AHEAD -> TURN RIGHT to FORWARD 1", lineIndex: 1, replacement: "FORWARD 1" },
+    ],
+  },
+  {
+    start: { row: 1, col: 0, dir: "E" },
+    walls: [{ row: 1, col: 2 }],
+    goal: { row: 3, col: 1 },
+    commands: [
+      "FORWARD 1",
+      "IF WALL AHEAD -> TURN LEFT",
+      "REPEAT 2: FORWARD 1",
+    ],
+    choices: [
+      { label: "Line 2: change TURN LEFT to TURN RIGHT", lineIndex: 1, replacement: "IF WALL AHEAD -> TURN RIGHT" },
+      { label: "Line 3: change REPEAT 2: FORWARD 1 to FORWARD 1", lineIndex: 2, replacement: "FORWARD 1" },
+      { label: "Line 1: change FORWARD 1 to FORWARD 2", lineIndex: 0, replacement: "FORWARD 2" },
+      { label: "Line 2: change IF WALL AHEAD -> TURN LEFT to FORWARD 1", lineIndex: 1, replacement: "FORWARD 1" },
+    ],
+  },
+  {
+    start: { row: 3, col: 1, dir: "N" },
+    walls: [{ row: 1, col: 1 }],
+    goal: { row: 2, col: 3 },
+    commands: [
+      "FORWARD 1",
+      "IF WALL AHEAD -> TURN LEFT",
+      "REPEAT 2: FORWARD 1",
+    ],
+    choices: [
+      { label: "Line 2: change TURN LEFT to TURN RIGHT", lineIndex: 1, replacement: "IF WALL AHEAD -> TURN RIGHT" },
+      { label: "Line 1: change FORWARD 1 to FORWARD 2", lineIndex: 0, replacement: "FORWARD 2" },
+      { label: "Line 3: change REPEAT 2: FORWARD 1 to REPEAT 3: FORWARD 1", lineIndex: 2, replacement: "REPEAT 3: FORWARD 1" },
+      { label: "Line 2: change IF WALL AHEAD -> TURN LEFT to FORWARD 1", lineIndex: 1, replacement: "FORWARD 1" },
+    ],
+  },
+  {
+    start: { row: 0, col: 2, dir: "S" },
+    walls: [{ row: 2, col: 2 }],
+    goal: { row: 1, col: 0 },
+    commands: [
+      "FORWARD 1",
+      "IF WALL AHEAD -> TURN LEFT",
+      "REPEAT 2: FORWARD 1",
+    ],
+    choices: [
+      { label: "Line 2: change TURN LEFT to TURN RIGHT", lineIndex: 1, replacement: "IF WALL AHEAD -> TURN RIGHT" },
+      { label: "Line 1: change FORWARD 1 to FORWARD 2", lineIndex: 0, replacement: "FORWARD 2" },
+      { label: "Line 3: change REPEAT 2: FORWARD 1 to REPEAT 3: FORWARD 1", lineIndex: 2, replacement: "REPEAT 3: FORWARD 1" },
+      { label: "Line 2: change IF WALL AHEAD -> TURN LEFT to FORWARD 1", lineIndex: 1, replacement: "FORWARD 1" },
+    ],
+  },
+];
+
+export function generateCodingLoopsSensors(
+  cardSeed: string,
+  tier: 1 | 2 | 3 = 1,
+): GeneratorOutput {
+  const rng = createRng(cardSeed);
+
+  if (tier === 1) {
+    const presets: Array<{ start: BotState; commands: string[]; walls: Array<{ row: number; col: number }> }> = [
+      {
+        start: { row: 1, col: 0, dir: "E" },
+        commands: ["REPEAT 2: [FORWARD 1, TURN RIGHT]", "FORWARD 1"],
+        walls: [{ row: 0, col: 2 }],
+      },
+      {
+        start: { row: 3, col: 0, dir: "N" },
+        commands: ["REPEAT 3: FORWARD 1", "TURN RIGHT", "FORWARD 2"],
+        walls: [{ row: 2, col: 2 }],
+      },
+      {
+        start: { row: 0, col: 1, dir: "E" },
+        commands: ["REPEAT 2: [FORWARD 1, TURN RIGHT]", "FORWARD 1"],
+        walls: [{ row: 3, col: 3 }],
+      },
+      {
+        start: { row: 2, col: 2, dir: "W" },
+        commands: ["REPEAT 2: FORWARD 1", "TURN RIGHT", "REPEAT 2: FORWARD 1"],
+        walls: [{ row: 1, col: 2 }],
+      },
+    ];
+    const picked = presets[randInt(rng, 0, presets.length - 1)];
+    const sim = simulateExtendedSafe(picked.start, picked.commands, GRID_SIZE, picked.walls);
+    if (!sim) {
+      throw new Error("Tier 1 loops preset failed simulation");
+    }
+    const endLabel = tileLabel(sim.end.row, sim.end.col);
+    return {
+      node_id: "eng-coding-loops-sensors",
+      card_seed: cardSeed,
+      prompt: `Trace the loop program starting at ${tileLabel(picked.start.row, picked.start.col)} facing ${DIR_LABEL[picked.start.dir]}. Which tile does the bot finish on?`,
+      widget: {
+        kind: "robot_grid",
+        size: GRID_SIZE,
+        start: picked.start,
+        walls: picked.walls,
+        commands: picked.commands,
+        mode: "trace",
+        prompt: "REPEAT runs the commands inside it multiple times in order.",
+      },
+      answer: { kind: "choice", value: endLabel },
+      vocab_hints: ["loop", "repeat", "sequence", "trace"],
+      static_hints: {
+        logic_missing_constraint: "Unroll each REPEAT block step by step so you don't skip a turn or move.",
+        default: `Start at ${tileLabel(picked.start.row, picked.start.col)} facing ${DIR_LABEL[picked.start.dir]} and expand "${picked.commands[0]}".`,
+      },
+      walkthrough_steps: sim.walkthrough,
+    };
+  }
+
+  if (tier === 2) {
+    const presets: Array<{ start: BotState; commands: string[]; walls: Array<{ row: number; col: number }> }> = [
+      {
+        start: { row: 2, col: 0, dir: "E" },
+        walls: [{ row: 2, col: 2 }],
+        commands: [
+          "FORWARD 1",
+          "IF WALL AHEAD -> TURN LEFT",
+          "IF CLEAR AHEAD -> FORWARD 1",
+          "FORWARD 1",
+        ],
+      },
+      {
+        start: { row: 1, col: 0, dir: "E" },
+        walls: [{ row: 1, col: 2 }],
+        commands: [
+          "FORWARD 1",
+          "IF WALL AHEAD -> TURN RIGHT",
+          "IF CLEAR AHEAD -> FORWARD 1",
+          "FORWARD 1",
+        ],
+      },
+      {
+        start: { row: 3, col: 1, dir: "N" },
+        walls: [{ row: 1, col: 1 }],
+        commands: [
+          "FORWARD 1",
+          "IF WALL AHEAD -> TURN RIGHT",
+          "IF CLEAR AHEAD -> FORWARD 1",
+          "FORWARD 1",
+        ],
+      },
+      {
+        start: { row: 0, col: 2, dir: "S" },
+        walls: [{ row: 2, col: 2 }],
+        commands: [
+          "FORWARD 1",
+          "IF WALL AHEAD -> TURN RIGHT",
+          "IF CLEAR AHEAD -> FORWARD 1",
+          "FORWARD 1",
+        ],
+      },
+    ];
+    const picked = presets[randInt(rng, 0, presets.length - 1)];
+    const sim = simulateExtendedSafe(picked.start, picked.commands, GRID_SIZE, picked.walls);
+    if (!sim || !sim.wallSensorTriggered) {
+      throw new Error("Tier 2 sensor preset did not trigger against a wall");
+    }
+    const endLabel = tileLabel(sim.end.row, sim.end.col);
+    return {
+      node_id: "eng-coding-loops-sensors",
+      card_seed: cardSeed,
+      prompt: `Trace the sensor program from ${tileLabel(picked.start.row, picked.start.col)} facing ${DIR_LABEL[picked.start.dir]}. Watch for walls! Which tile does the bot finish on?`,
+      widget: {
+        kind: "robot_grid",
+        size: GRID_SIZE,
+        start: picked.start,
+        walls: picked.walls,
+        commands: picked.commands,
+        mode: "trace",
+        prompt: "Check IF WALL AHEAD / IF CLEAR AHEAD against the brick walls before moving.",
+      },
+      answer: { kind: "choice", value: endLabel },
+      vocab_hints: ["sensor", "condition", "if", "wall"],
+      static_hints: {
+        logic_missing_constraint: "Look right in front of the robot before deciding whether an IF block runs.",
+        default: `Move forward first, then check whether the tile directly ahead has a brick wall.`,
+      },
+      walkthrough_steps: sim.walkthrough,
+    };
+  }
+
+  // Tier 3: Bug-fix mode with exhaustive uniqueness check
+  const scenario = DEBUG_FIX_SCENARIOS[randInt(rng, 0, DEBUG_FIX_SCENARIOS.length - 1)];
+  const winners: Array<{ label: string; walkthrough: string[] }> = [];
+  for (const choice of scenario.choices) {
+    const mutated = [...scenario.commands];
+    mutated[choice.lineIndex] = choice.replacement;
+    const sim = simulateExtendedSafe(scenario.start, mutated, GRID_SIZE, scenario.walls);
+    if (sim && sim.end.row === scenario.goal.row && sim.end.col === scenario.goal.col) {
+      winners.push({ label: choice.label, walkthrough: sim.walkthrough });
+    }
+  }
+  if (winners.length !== 1) {
+    throw new Error(`Debug fix scenario must have exactly 1 winning choice, got ${winners.length}`);
+  }
+  const winner = winners[0];
+  const shuffledChoices = [...scenario.choices.map((c) => c.label)].sort(() => rng() - 0.5);
+  const goalLabel = tileLabel(scenario.goal.row, scenario.goal.col);
+
+  return {
+    node_id: "eng-coding-loops-sensors",
+    card_seed: cardSeed,
+    prompt: `Bug fix! This program should guide the robot from ${tileLabel(scenario.start.row, scenario.start.col)} to the star at ${goalLabel} without hitting a wall. Which single fix works?`,
+    widget: {
+      kind: "robot_grid",
+      size: GRID_SIZE,
+      start: scenario.start,
+      walls: scenario.walls,
+      goal: scenario.goal,
+      commands: scenario.commands,
+      choices: shuffledChoices,
+      mode: "debug_fix",
+      prompt: `Pick the one edit that lands on ⭐ ${goalLabel} safely.`,
+    },
+    answer: { kind: "choice", value: winner.label },
+    vocab_hints: ["debug", "sensor", "fix", "goal"],
+    static_hints: {
+      logic_contradiction: `Trace each choice from ${tileLabel(scenario.start.row, scenario.start.col)} and eliminate any that hit a wall or leave the 4×4 grid.`,
+      default: `Check what happens at the wall in front of the robot—does it turn toward ${goalLabel} or away from it?`,
+    },
+    walkthrough_steps: [
+      ...winner.walkthrough,
+      `Winning fix: "${winner.label}" is the only edit that reaches ⭐ ${goalLabel} safely.`,
+    ],
+  };
+}
+
 export const ROBOT_GENERATORS: Record<string, (seed: string, tier?: 1 | 2 | 3) => GeneratorOutput> = {
   "eng-robot-logic": generateRobotLogic,
   "eng-robot-debug": generateRobotDebug,
+  "eng-coding-loops-sensors": generateCodingLoopsSensors,
 };

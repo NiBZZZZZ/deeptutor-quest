@@ -6,6 +6,7 @@ import {
   reserveBucketBudget,
 } from "@/admin/caps";
 import skillGraphData from "@/curriculum/skill-graph.json";
+import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
@@ -80,6 +81,7 @@ const TRACK_A_GENERATORS = {
   ...ROBOT_GENERATORS,
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
+  ...FERMI_GENERATORS,
 };
 
 const XP_ROOKIE_TEACH = 20;
@@ -493,7 +495,8 @@ export async function POST(req: NextRequest) {
     }
 
     const isTeachRookie = input.card_mode === "teach_rookie";
-    const isBossAttempt = Boolean(input.is_boss_attempt);
+    const isGauntlet = input.card_mode === "gauntlet";
+    const isBossAttempt = isGauntlet ? false : Boolean(input.is_boss_attempt);
     const isTrackAEval = node.track === "A" || isTeachRookie;
 
     let bossTargetNode: SkillNode | undefined;

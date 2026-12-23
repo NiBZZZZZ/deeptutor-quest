@@ -87,6 +87,37 @@ export function pickNextRecommendedNode(params: {
     }
   }
 
+  // 2.5 Closer phase: prefer a familiar practiced or mastered node to end on a win
+  if (params.arcPhase === "closer") {
+    const familiarNodes = params.nodes.filter((node) => {
+      const state = params.progressMap.get(node.id);
+      return Boolean(
+        state &&
+          !state.gapFlag &&
+          (state.status === "mastered" || state.status === "practicing"),
+      );
+    });
+    if (familiarNodes.length > 0) {
+      const freshFamiliar = familiarNodes.filter((n) => !recentSet.has(n.id));
+      const pool = freshFamiliar.length > 0 ? freshFamiliar : familiarNodes;
+      const sorted = [...pool].sort((a, b) => {
+        const aMastered =
+          params.progressMap.get(a.id)?.status === "mastered" ? 0 : 1;
+        const bMastered =
+          params.progressMap.get(b.id)?.status === "mastered" ? 0 : 1;
+        if (aMastered !== bMastered) return aMastered - bMastered;
+        return a.difficulty_band - b.difficulty_band;
+      });
+      const picked = sorted[0];
+      return {
+        nodeId: picked.id,
+        mode: "recharge",
+        reason: "Finishing strong with a familiar skill you already know well.",
+        isDiagnosticProbe: false,
+      };
+    }
+  }
+
   // 3. Diagnostic probe on clean streak inside frontier phase
   if (
     shouldTriggerDiagnosticProbe({

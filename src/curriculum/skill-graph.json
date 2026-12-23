@@ -558,5 +558,33 @@
     "min_operand": 5,
     "max_operand": 120,
     "vocab_hints": ["parallel", "dependency", "critical path", "slack", "schedule"]
+  },
+  {
+    "id": "eng-coding-loops-sensors",
+    "title": "Sensor Bot Lab",
+    "mission": "Trace loops and wall-sensor rules, then debug broken bot programs to hit the goal.",
+    "domain_tag": "engineering",
+    "track": "A",
+    "rung": 1,
+    "prerequisite_ids": ["eng-robot-logic"],
+    "difficulty_band": 3,
+    "evaluator_type": "deterministic",
+    "min_operand": 1,
+    "max_operand": 4,
+    "vocab_hints": ["loop", "repeat", "sensor", "if wall", "debug"]
+  },
+  {
+    "id": "math-fermi-estimation",
+    "title": "Fermi Estimation Arena",
+    "mission": "Break huge real-world questions into 3 smart guesses and multiply them to estimate.",
+    "domain_tag": "math",
+    "track": "A",
+    "rung": 1,
+    "prerequisite_ids": ["math-mult-area", "math-charts-estimation"],
+    "difficulty_band": 3,
+    "evaluator_type": "deterministic",
+    "min_operand": 1,
+    "max_operand": 1000,
+    "vocab_hints": ["estimate", "factor", "about", "order of magnitude", "multiply"]
   }
 ]

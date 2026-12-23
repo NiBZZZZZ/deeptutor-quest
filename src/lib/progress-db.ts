@@ -356,3 +356,250 @@ export async function getWeeklyGuildProgress(
     approved_missions_count,
   };
 }
+
+export interface KidPuzzleRow {
+  id: string;
+  creator_child_id: string;
+  target_role: "sibling" | "parent";
+  target_child_id: string | null;
+  puzzle_type: "balance_scale" | "robot_maze" | "sneaky_claim";
+  title: string;
+  payload: unknown;
+  canonical_answer: string;
+  status: "open" | "solved";
+  solver_response: string | null;
+  parent_reaction: string | null;
+  created_at: string | Date;
+  solved_at: string | Date | null;
+  creator_display_name?: string | null;
+  creator_avatar?: string | null;
+}
+
+export interface CampaignProgressRow {
+  child_id: string;
+  campaign_id: string;
+  current_chapter: number;
+  chapters_completed: number;
+  completed_at: string | Date | null;
+  updated_at: string | Date;
+}
+
+export interface TrophyTurnRow {
+  error_code: string | null;
+  correct: boolean | null;
+}
+
+export async function getKidPuzzleById(
+  pool: Pool,
+  id: string,
+): Promise<KidPuzzleRow | null> {
+  const res = await pool.query<KidPuzzleRow>(
+    `SELECT p.id, p.creator_child_id, p.target_role, p.target_child_id,
+            p.puzzle_type, p.title, p.payload, p.canonical_answer,
+            p.status, p.solver_response, p.parent_reaction, p.created_at, p.solved_at,
+            u.display_name AS creator_display_name, u.avatar AS creator_avatar
+     FROM kid_puzzles p
+     JOIN users u ON u.id = p.creator_child_id
+     WHERE p.id = $1
+     LIMIT 1`,
+    [id],
+  );
+  return res.rows[0] ?? null;
+}
+
+export async function listKidPuzzlesForChild(
+  pool: Pool,
+  childId: string,
+): Promise<KidPuzzleRow[]> {
+  const res = await pool.query<KidPuzzleRow>(
+    `SELECT p.id, p.creator_child_id, p.target_role, p.target_child_id,
+            p.puzzle_type, p.title, p.payload, p.canonical_answer,
+            p.status, p.solver_response, p.parent_reaction, p.created_at, p.solved_at,
+            u.display_name AS creator_display_name, u.avatar AS creator_avatar
+     FROM kid_puzzles p
+     JOIN users u ON u.id = p.creator_child_id
+     WHERE (p.target_role = 'sibling' AND p.target_child_id = $1)
+        OR p.creator_child_id = $1
+     ORDER BY p.created_at DESC
+     LIMIT 30`,
+    [childId],
+  );
+  return res.rows;
+}
+
+export async function listParentPuzzles(pool: Pool): Promise<KidPuzzleRow[]> {
+  const res = await pool.query<KidPuzzleRow>(
+    `SELECT p.id, p.creator_child_id, p.target_role, p.target_child_id,
+            p.puzzle_type, p.title, p.payload, p.canonical_answer,
+            p.status, p.solver_response, p.parent_reaction, p.created_at, p.solved_at,
+            u.display_name AS creator_display_name, u.avatar AS creator_avatar
+     FROM kid_puzzles p
+     JOIN users u ON u.id = p.creator_child_id
+     WHERE p.target_role = 'parent' AND p.status = 'open'
+     ORDER BY p.created_at DESC
+     LIMIT 30`,
+  );
+  return res.rows;
+}
+
+export async function createKidPuzzle(
+  pool: Pool,
+  data: {
+    creatorChildId: string;
+    targetRole: "sibling" | "parent";
+    targetChildId?: string | null;
+    puzzleType: "balance_scale" | "robot_maze" | "sneaky_claim";
+    title: string;
+    payload: unknown;
+    canonicalAnswer: string;
+  },
+): Promise<KidPuzzleRow> {
+  const res = await pool.query<KidPuzzleRow>(
+    `INSERT INTO kid_puzzles (
+       creator_child_id, target_role, target_child_id, puzzle_type,
+       title, payload, canonical_answer
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+     RETURNING id, creator_child_id, target_role, target_child_id,
+               puzzle_type, title, payload, canonical_answer,
+               status, solver_response, parent_reaction, created_at, solved_at`,
+    [
+      data.creatorChildId,
+      data.targetRole,
+      data.targetRole === "sibling" ? (data.targetChildId ?? null) : null,
+      data.puzzleType,
+      data.title,
+      JSON.stringify(data.payload),
+      data.canonicalAnswer,
+    ],
+  );
+  return res.rows[0];
+}
+
+export async function countKidPuzzlesCreatedToday(
+  pool: Pool,
+  childId: string,
+): Promise<number> {
+  const res = await pool.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count
+     FROM kid_puzzles
+     WHERE creator_child_id = $1
+       AND created_at >= date_trunc('day', now())`,
+    [childId],
+  );
+  return Number(res.rows[0]?.count ?? 0);
+}
+
+export async function solveKidPuzzle(
+  pool: Pool,
+  id: string,
+  solverResponse: string,
+  parentReaction?: string | null,
+): Promise<KidPuzzleRow | null> {
+  const res = await pool.query<KidPuzzleRow>(
+    `UPDATE kid_puzzles
+     SET status = 'solved',
+         solver_response = $2,
+         parent_reaction = COALESCE($3, parent_reaction),
+         solved_at = now()
+     WHERE id = $1
+     RETURNING id, creator_child_id, target_role, target_child_id,
+               puzzle_type, title, payload, canonical_answer,
+               status, solver_response, parent_reaction, created_at, solved_at`,
+    [id, solverResponse, parentReaction ?? null],
+  );
+  return res.rows[0] ?? null;
+}
+
+export async function getCampaignProgress(
+  pool: Pool,
+  childId: string,
+  campaignId: string,
+): Promise<CampaignProgressRow | null> {
+  const res = await pool.query<CampaignProgressRow>(
+    `SELECT child_id, campaign_id, current_chapter, chapters_completed, completed_at, updated_at
+     FROM campaign_progress
+     WHERE child_id = $1 AND campaign_id = $2
+     LIMIT 1`,
+    [childId, campaignId],
+  );
+  return res.rows[0] ?? null;
+}
+
+export async function upsertCampaignProgress(
+  pool: Pool,
+  childId: string,
+  campaignId: string,
+  currentChapter: number,
+  chaptersCompleted: number,
+  completed: boolean,
+): Promise<CampaignProgressRow> {
+  const res = await pool.query<CampaignProgressRow>(
+    `INSERT INTO campaign_progress (
+       child_id, campaign_id, current_chapter, chapters_completed, completed_at, updated_at
+     ) VALUES ($1, $2, $3, $4, CASE WHEN $5::boolean THEN now() ELSE NULL END, now())
+     ON CONFLICT (child_id, campaign_id) DO UPDATE SET
+       current_chapter = EXCLUDED.current_chapter,
+       chapters_completed = EXCLUDED.chapters_completed,
+       completed_at = COALESCE(campaign_progress.completed_at, EXCLUDED.completed_at),
+       updated_at = now()
+     RETURNING child_id, campaign_id, current_chapter, chapters_completed, completed_at, updated_at`,
+    [childId, campaignId, currentChapter, chaptersCompleted, completed],
+  );
+  return res.rows[0];
+}
+
+export async function countGauntletRunsToday(
+  pool: Pool,
+  childId: string,
+): Promise<number> {
+  const res = await pool.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count
+     FROM gauntlet_runs
+     WHERE child_id = $1
+       AND completed_at >= date_trunc('day', now())`,
+    [childId],
+  );
+  return Number(res.rows[0]?.count ?? 0);
+}
+
+export async function recordGauntletRun(
+  pool: Pool,
+  childId: string,
+  domains: string[],
+  score: number,
+  xpAwarded: number,
+): Promise<{ id: string; completed_at: string | Date }> {
+  const res = await pool.query<{ id: string; completed_at: string | Date }>(
+    `INSERT INTO gauntlet_runs (child_id, domains, score, xp_awarded)
+     VALUES ($1, $2::text[], $3, $4)
+     RETURNING id, completed_at`,
+    [childId, domains, score, xpAwarded],
+  );
+  return res.rows[0];
+}
+
+export async function loadRecentTurnsForTrophies(
+  pool: Pool,
+  childId: string,
+): Promise<TrophyTurnRow[]> {
+  const res = await pool.query<TrophyTurnRow>(
+    `SELECT error_code, correct
+     FROM (
+       SELECT t.error_code,
+              CASE
+                WHEN t.response_cache->>'correct' = 'true' THEN true
+                WHEN t.response_cache->>'correct' = 'false' THEN false
+                ELSE NULL
+              END AS correct,
+              t.created_at
+       FROM transcript_turns t
+       JOIN sessions s ON s.id = t.session_id
+       WHERE s.child_id = $1
+       ORDER BY t.created_at DESC
+       LIMIT 200
+     ) recent
+     ORDER BY created_at ASC`,
+    [childId],
+  );
+  return res.rows;
+}
