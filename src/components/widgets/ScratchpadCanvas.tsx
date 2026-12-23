@@ -15,6 +15,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+  const lastWidthRef = useRef<number>(0);
 
   const clearCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -32,19 +33,41 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
+
+    const cssWidth = Math.round(rect.width);
+    if (lastWidthRef.current !== 0 && cssWidth === lastWidthRef.current) {
+      return;
+    }
+
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const nextWidth = Math.round(rect.width * dpr);
     const nextHeight = Math.round(rect.height * dpr);
     if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+      let snapshot: HTMLCanvasElement | null = null;
+      if (lastWidthRef.current > 0 && canvas.width > 0 && canvas.height > 0) {
+        snapshot = document.createElement("canvas");
+        snapshot.width = canvas.width;
+        snapshot.height = canvas.height;
+        const snapshotCtx = snapshot.getContext("2d");
+        snapshotCtx?.drawImage(canvas, 0, 0);
+      }
+
       canvas.width = nextWidth;
       canvas.height = nextHeight;
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        ctx.scale(dpr, dpr);
+        if (snapshot) {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(snapshot, 0, 0);
+          ctx.restore();
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
       }
     }
+    lastWidthRef.current = cssWidth;
   }, []);
 
   useEffect(() => {
@@ -54,6 +77,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
       return () => {
         cancelAnimationFrame(frame);
         window.removeEventListener("resize", syncCanvasSize);
+        lastWidthRef.current = 0;
       };
     }
   }, [open, syncCanvasSize]);
@@ -119,7 +143,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
-        className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
         <span aria-hidden="true">✏️</span>
         <span>Scratchpad</span>
@@ -144,7 +168,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
                     }}
                     aria-label={`${swatch.label} pen`}
                     aria-pressed={active}
-                    className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                    className={`flex h-11 w-11 items-center justify-center rounded-full border-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                       active
                         ? "border-slate-900 scale-105"
                         : "border-slate-200 hover:border-slate-400"
@@ -164,7 +188,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
                 type="button"
                 onClick={() => setIsEraser((prev) => !prev)}
                 aria-pressed={isEraser}
-                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                className={`inline-flex min-h-11 items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                   isEraser
                     ? "border-indigo-500 bg-indigo-50 text-indigo-800"
                     : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
@@ -176,7 +200,7 @@ export function ScratchpadCanvas({ resetKey }: { resetKey?: string }) {
               <button
                 type="button"
                 onClick={clearCanvas}
-                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 Clear
               </button>

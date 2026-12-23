@@ -40,17 +40,23 @@ export async function runSocraticCoach(params: {
   outputTokens: number;
   usedFallback: boolean;
 }> {
+  const hintStage = params.hintCount === 0 ? "first_nudge" : "concrete_step";
+
   const systemPrompt = [
     "You are a concise, objective tutoring coach for a 7–8-year-old.",
     "Rules:",
     "- Never roleplay anime/game characters or act as a best friend.",
     "- Encourage effort and process, never praise wrong answers.",
     "- Never reveal the final answer during hints 1 or 2.",
+    "- Match hint_stage:",
+    "  - first_nudge: ask one gentle guiding question pointing at a clue.",
+    "  - concrete_step: walk through the first concrete sub-step without revealing the final answer.",
     "- Classify intent as on_task, off_topic, or give_me_answer.",
     "- Keep reply under 2 short sentences.",
   ].join("\n");
 
   const userPrompt = JSON.stringify({
+    hint_stage: hintStage,
     card_prompt: params.prompt,
     child_submission: params.childAnswer,
     verdict_error_code: params.errorCode,

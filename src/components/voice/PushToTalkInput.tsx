@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { InputMode } from "@/lib/types";
 
 interface SpeechRecognitionResultEvent {
@@ -33,6 +33,20 @@ export function PushToTalkInput({
   const [status, setStatus] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function clearRecordingTimeout() {
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      clearRecordingTimeout();
+    };
+  }, []);
 
   function startBrowserFallback() {
     const ctor = (
@@ -95,6 +109,7 @@ export function PushToTalkInput({
       };
 
       recorder.onstop = async () => {
+        clearRecordingTimeout();
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         if (blob.size > 2 * 1024 * 1024) {
@@ -133,7 +148,9 @@ export function PushToTalkInput({
 
       recorder.start();
       setRecording(true);
-      setTimeout(() => {
+      clearRecordingTimeout();
+      timeoutRef.current = setTimeout(() => {
+        timeoutRef.current = null;
         if (recorderRef.current?.state === "recording") {
           recorderRef.current.stop();
           setRecording(false);
@@ -145,6 +162,7 @@ export function PushToTalkInput({
   }
 
   function stopRecording() {
+    clearRecordingTimeout();
     if (recorderRef.current?.state === "recording") {
       recorderRef.current.stop();
     }
@@ -198,14 +216,14 @@ export function PushToTalkInput({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") setEditingIndex(null);
                   }}
-                  className="w-28 rounded-lg border border-indigo-400 px-2 py-1 text-sm"
+                  className="min-h-11 w-28 rounded-lg border border-indigo-400 px-2 py-1 text-base"
                 />
               ) : (
                 <button
                   key={`${idx}-${word}`}
                   type="button"
                   onClick={() => setEditingIndex(idx)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-sm hover:border-indigo-300 hover:bg-indigo-50"
+                  className="min-h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm hover:border-indigo-300 hover:bg-indigo-50"
                 >
                   {word}
                 </button>

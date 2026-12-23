@@ -67,12 +67,25 @@ function formatClock(totalMinutes: number): string {
   return `${hour}:${String(minute).padStart(2, "0")}`;
 }
 
-export function generateMoneyTime(cardSeed: string): GeneratorOutput {
+export function generateMoneyTime(cardSeed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
   const useMoney = rng() < 0.5;
 
   if (useMoney) {
-    const paid = rng() < 0.5 ? 20 : 50;
+    const paid =
+      tier === 1
+        ? rng() < 0.5
+          ? 20
+          : 50
+        : tier === 2
+          ? rng() < 0.5
+            ? 50
+            : 100
+          : rng() < 0.5
+            ? 100
+            : 200;
+    const priceScale = tier === 1 ? 1 : tier === 2 ? 2 : 4;
+
     const idxA = randInt(rng, 0, SHOP_ITEMS.length - 1);
     let idxB = randInt(rng, 0, SHOP_ITEMS.length - 1);
     if (idxB === idxA) idxB = (idxA + 1) % SHOP_ITEMS.length;
@@ -80,10 +93,12 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
     const itemA = SHOP_ITEMS[idxA];
     const itemB = SHOP_ITEMS[idxB];
 
-    const maxPriceA = Math.min(itemA.max, Math.floor(paid * 0.55));
-    const priceA = randInt(rng, Math.min(itemA.min, maxPriceA), maxPriceA);
-    const maxAllowedB = Math.min(itemB.max, paid - priceA - 2);
-    const minPriceB = Math.min(itemB.min, maxAllowedB);
+    const scaledMinA = itemA.min * priceScale;
+    const scaledMaxA = Math.min(itemA.max * priceScale, Math.floor(paid * 0.5));
+    const priceA = randInt(rng, Math.min(scaledMinA, scaledMaxA), scaledMaxA);
+
+    const maxAllowedB = Math.min(itemB.max * priceScale, paid - priceA - 2);
+    const minPriceB = Math.min(itemB.min * priceScale, maxAllowedB);
     const priceB = randInt(rng, Math.max(1, minPriceB), Math.max(1, maxAllowedB));
 
     const totalCost = priceA + priceB;
@@ -126,7 +141,12 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
 
   if (!askMinutesUntil) {
     const startMin = randInt(rng, 0, 9) * 5; // 0..45
-    const duration = randInt(rng, 4, 11) * 5; // 20..55 min
+    const duration =
+      tier === 1
+        ? randInt(rng, 4, 11) * 5 // 20..55 min
+        : tier === 2
+          ? randInt(rng, 7, 17) * 5 // 35..85 min
+          : randInt(rng, 9, 23) * 5; // 45..115 min
     const startTotal = hour * 60 + startMin;
     const endTotal = startTotal + duration;
     const startStr = formatClock(startTotal);
@@ -134,7 +154,26 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
     const endHour = Math.floor(endTotal / 60);
     const crossesHour = endHour > hour;
     const toNextHour = 60 - startMin;
-    const pastNextHour = endTotal - endHour * 60;
+    const fullExtraHours = endHour - (hour + 1);
+    const pastEndHour = endTotal - endHour * 60;
+
+    const walkthroughSteps = crossesHour
+      ? fullExtraHours > 0
+        ? [
+            `Jump from ${startStr} to ${hour + 1}:00: that is ${toNextHour} minutes.`,
+            `Add ${fullExtraHours} full hour (${fullExtraHours * 60} min) plus ${pastEndHour} minutes past ${endHour}:00.`,
+            `Total elapsed time: ${toNextHour} + ${fullExtraHours * 60} + ${pastEndHour} = ${duration} minutes.`,
+          ]
+        : [
+            `Jump from ${startStr} to ${endHour}:00: that is ${toNextHour} minutes.`,
+            `Add the extra minutes from ${endHour}:00 to ${endStr}: ${pastEndHour} minutes.`,
+            `Total elapsed time: ${toNextHour} + ${pastEndHour} = ${duration} minutes.`,
+          ]
+      : [
+          `Both times are in the ${hour}:00 hour.`,
+          `Subtract the minutes: ${endTotal % 60} − ${startMin} = ${duration}.`,
+          `Total elapsed time: ${duration} minutes.`,
+        ];
 
     return {
       node_id: "math-money-time",
@@ -145,6 +184,8 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
         variant: "time",
         title: "Clock Checkpoint",
         start_time: startStr,
+        end_time: endStr,
+        unknown_slot: "duration",
         items: [
           { label: "Start", value: startStr },
           { label: "Finish", value: endStr },
@@ -155,33 +196,25 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
       vocab_hints: ["minutes", "elapsed", "start", "finish", "clock"],
       static_hints: {
         arithmetic_slip: crossesHour
-          ? `Jump from ${startStr} to ${endHour}:00 (+${toNextHour} min), then add ${pastNextHour} more min.`
+          ? `Jump from ${startStr} to ${hour + 1}:00 (+${toNextHour} min), then continue counting to ${endStr}.`
           : `Both times are in the ${hour}:00 hour, so subtract the minutes: ${endTotal % 60} − ${startMin}.`,
         sign_error: "Count forward from the start time to the finish time.",
         default: crossesHour
-          ? `First find how many minutes until ${endHour}:00, then add the minutes after ${endHour}:00.`
+          ? `First find how many minutes until ${hour + 1}:00, then add the rest up to ${endStr}.`
           : `Skip-count by 5s from ${startStr} up to ${endStr}.`,
       },
-      walkthrough_steps: crossesHour
-        ? [
-            `Jump from ${startStr} to ${endHour}:00: that is ${toNextHour} minutes.`,
-            `Add the extra minutes from ${endHour}:00 to ${endStr}: ${pastNextHour} minutes.`,
-            `Total elapsed time: ${toNextHour} + ${pastNextHour} = ${duration} minutes.`,
-          ]
-        : [
-            `Both times are in the ${hour}:00 hour.`,
-            `Subtract the minutes: ${endTotal % 60} − ${startMin} = ${duration}.`,
-            `Total elapsed time: ${duration} minutes.`,
-          ],
+      walkthrough_steps: walkthroughSteps,
     };
   }
 
-  // Minutes left until top of the next hour after a timed activity
-  const startMin = randInt(rng, 0, 4) * 5; // 0..20
-  const activityMins = randInt(rng, 4, 7) * 5; // 20..35 -> finish is 20..55 (< 60)
+  // Minutes left until target time after a timed activity
+  const startMin = randInt(rng, 0, tier === 1 ? 4 : 7) * 5;
+  const activityMins =
+    tier === 1 ? randInt(rng, 4, 7) * 5 : tier === 2 ? randInt(rng, 5, 10) * 5 : randInt(rng, 7, 13) * 5;
   const startTotal = hour * 60 + startMin;
   const finishTotal = startTotal + activityMins;
-  const targetHour = hour + 1;
+  const finishHour = Math.floor(finishTotal / 60);
+  const targetHour = Math.max(hour + (tier === 3 ? 2 : 1), finishHour + 1);
   const targetTotal = targetHour * 60;
   const minutesLeft = targetTotal - finishTotal;
 
@@ -199,6 +232,8 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
       title: "Deadline Timer",
       start_time: startStr,
       duration_minutes: activityMins,
+      target_time: targetStr,
+      unknown_slot: "remaining",
       items: [
         { label: "Start", value: startStr },
         { label: "Reading", value: `${activityMins} min` },
@@ -209,24 +244,25 @@ export function generateMoneyTime(cardSeed: string): GeneratorOutput {
     answer: { kind: "number", value: String(minutesLeft), unit: "minutes" },
     vocab_hints: ["minutes", "elapsed", "total", "target", "clock"],
     static_hints: {
-      arithmetic_slip: `Add ${activityMins} min to ${startStr} to get ${finishStr}, then subtract from 60 minutes.`,
+      arithmetic_slip: `Add ${activityMins} min to ${startStr} to get ${finishStr}, then count forward to ${targetStr}.`,
       default: `First find what time it is after ${activityMins} minutes past ${startStr}.`,
     },
     walkthrough_steps: [
-      `Add ${activityMins} minutes to ${startStr}: ${startMin} + ${activityMins} = ${startMin + activityMins}, so reading ends at ${finishStr}.`,
-      `Count from ${finishStr} to ${targetStr}: 60 − ${startMin + activityMins} = ${minutesLeft} minutes.`,
+      `Add ${activityMins} minutes to ${startStr}: reading ends at ${finishStr}.`,
+      `Count from ${finishStr} to ${targetStr}: that is ${minutesLeft} minutes.`,
       `Answer: ${minutesLeft} minutes left.`,
     ],
   };
 }
 
-export function generateChartsEstimation(cardSeed: string): GeneratorOutput {
+export function generateChartsEstimation(cardSeed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
   const theme = CHART_THEMES[randInt(rng, 0, CHART_THEMES.length - 1)];
+  const [minVal, maxVal] = tier === 1 ? [4, 28] : tier === 2 ? [15, 65] : [35, 120];
 
   const chartBars = theme.bars.map((bar) => ({
     label: bar.label,
-    value: randInt(rng, 4, 28),
+    value: randInt(rng, minVal, maxVal),
     color: bar.color,
   }));
 
@@ -236,7 +272,8 @@ export function generateChartsEstimation(cardSeed: string): GeneratorOutput {
 
   // Ensure distinct values when comparing
   if (chartBars[idxA].value === chartBars[idxB].value) {
-    chartBars[idxB].value = chartBars[idxB].value < 28 ? chartBars[idxB].value + 2 : chartBars[idxB].value - 2;
+    chartBars[idxB].value =
+      chartBars[idxB].value < maxVal ? chartBars[idxB].value + 2 : chartBars[idxB].value - 2;
   }
 
   const barA = chartBars[idxA];
@@ -301,7 +338,10 @@ export function generateChartsEstimation(cardSeed: string): GeneratorOutput {
   };
 }
 
-export const REAL_WORLD_GENERATORS: Record<string, (seed: string) => GeneratorOutput> = {
+export const REAL_WORLD_GENERATORS: Record<
+  string,
+  (seed: string, tier?: 1 | 2 | 3) => GeneratorOutput
+> = {
   "math-money-time": generateMoneyTime,
   "math-charts-estimation": generateChartsEstimation,
 };

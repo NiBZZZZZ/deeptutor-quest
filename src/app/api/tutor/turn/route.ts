@@ -28,7 +28,7 @@ import {
 } from "@/lib/progress-db";
 import { buildQuestMapView } from "@/session/quest-map";
 import { XP_ASSISTED, XP_BOSS_DEFEAT, XP_FIRST_TRY } from "@/session/ranks";
-import { applyCardOutcome, isBossStageDue } from "@/session/state-machine";
+import { applyCardOutcome, computeArcPhase, isBossStageDue } from "@/session/state-machine";
 import {
   TutorTurnRequestSchema,
   type DiagnosticContext,
@@ -57,6 +57,8 @@ export async function POST(req: NextRequest) {
     }
 
     const input = parsed.data;
+    const tierMatch = input.card_seed.match(/:t([123]):/);
+    const tier = (tierMatch ? Number(tierMatch[1]) : 1) as 1 | 2 | 3;
     const node = NODES.find((n) => n.id === input.node_id);
     if (!node) {
       return NextResponse.json({ error: "Unknown skill node" }, { status: 404 });
@@ -69,6 +71,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(cached);
       }
 
+      const currentProgress =
+        store.progress.get(node.id) ?? getDefaultNodeProgress();
+      const rawDevArcPhase = computeArcPhase(store.activeSeconds);
+      const devArcPhase: DiagnosticContext["pacing_state"]["arc_phase"] =
+        rawDevArcPhase === "wrapped" ? "closer" : rawDevArcPhase;
+      const devStrikeCount: 0 | 1 =
+        currentProgress.consecutiveFailures >= 1 ? 1 : 0;
+
       let payload: Record<string, unknown>;
       let errorCode: ErrorCode | null = null;
       let turnPrompt = "";
@@ -80,19 +90,18 @@ export async function POST(req: NextRequest) {
         if (!gen) {
           return NextResponse.json({ error: "Generator not found" }, { status: 404 });
         }
-        const generated = gen(input.card_seed);
+        const generated = gen(input.card_seed, tier);
         turnPrompt = generated.prompt;
 
         if (input.request_hint) {
           if (process.env.GEMINI_API_KEY) {
             const diagnostic: DiagnosticContext = {
-              skill_status:
-                (store.progress.get(node.id)?.status ?? "attempted"),
+              skill_status: currentProgress.status,
               recent_error_codes: [],
               pacing_state: {
-                arc_phase: "frontier",
+                arc_phase: devArcPhase,
                 hint_count: input.hint_count,
-                strike_count: 0,
+                strike_count: devStrikeCount,
               },
             };
             const coached = await runSocraticCoach({
@@ -142,6 +151,19 @@ export async function POST(req: NextRequest) {
             llm_called: false,
             coach_source: "deterministic",
           };
+        } else if (input.is_boss_attempt) {
+          payload = {
+            correct: false,
+            boss_failed: true,
+            evaluator_tag: "deterministic",
+            error_code: verdict.error_code,
+            intent: "on_task",
+            reply:
+              "Guardian blocked that hit! Review one practice card and try the Boss Stage again.",
+            hint_count: input.hint_count,
+            llm_called: false,
+            coach_source: "boss_block",
+          };
         } else if (input.hint_count >= 2) {
           payload = {
             correct: false,
@@ -158,12 +180,12 @@ export async function POST(req: NextRequest) {
           };
         } else if (input.hint_count >= 1 && process.env.GEMINI_API_KEY) {
           const diagnostic: DiagnosticContext = {
-            skill_status: "practicing",
+            skill_status: currentProgress.status,
             recent_error_codes: verdict.error_code ? [verdict.error_code] : [],
             pacing_state: {
-              arc_phase: "frontier",
+              arc_phase: devArcPhase,
               hint_count: input.hint_count,
-              strike_count: 0,
+              strike_count: devStrikeCount,
             },
           };
           const coached = await runSocraticCoach({
@@ -208,17 +230,23 @@ export async function POST(req: NextRequest) {
           if (!Number.isNaN(idx) && card.sentences[idx]) {
             turnContent = card.sentences[idx];
           }
+          const bossBlocked = Boolean(input.is_boss_attempt && !correct);
           errorCode = correct ? null : "missing_evidence";
           payload = {
             correct,
+            ...(bossBlocked ? { boss_failed: true } : {}),
             evaluator_tag: "deterministic",
             error_code: errorCode,
             intent: "on_task",
             reply: correct
-              ? "You found the exact clue sentence!"
-              : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
+              ? card.why_clue
+                ? `You found the clue! ${card.why_clue}`
+                : "You found the exact clue sentence!"
+              : bossBlocked
+                ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
             llm_called: false,
-            coach_source: "deterministic",
+            coach_source: bossBlocked ? "boss_block" : "deterministic",
           };
         } else if (process.env.GEMINI_API_KEY) {
           const graded = await gradeTrackBRubric({
@@ -245,6 +273,7 @@ export async function POST(req: NextRequest) {
               graded.result.has_claim &&
               graded.result.reason_supports_claim &&
               graded.result.cites_specific_detail;
+            const bossBlocked = Boolean(input.is_boss_attempt && !passed);
             errorCode = !graded.result.has_claim
               ? "missing_claim"
               : !graded.result.reason_supports_claim
@@ -254,27 +283,34 @@ export async function POST(req: NextRequest) {
                   : null;
             payload = {
               correct: passed,
+              ...(bossBlocked ? { boss_failed: true } : {}),
               evaluator_tag: "rubric",
               rubric: graded.result,
               error_code: errorCode,
               intent: "on_task",
               reply: passed
                 ? "Clear claim, reason, and text clue."
-                : graded.result.coach_hint ??
-                  "Add a clear claim, a reason, and one clue from the passage.",
+                : bossBlocked
+                  ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                  : graded.result.coach_hint ??
+                    "Add a clear claim, a reason, and one clue from the passage.",
               llm_called: true,
-              coach_source: "gemini",
+              coach_source: bossBlocked ? "boss_block" : "gemini",
             };
           }
         } else {
+          const devPassed = input.answer.trim().length > 15;
+          const bossBlocked = Boolean(input.is_boss_attempt && !devPassed);
           payload = {
-            correct: input.answer.trim().length > 15,
+            correct: devPassed,
+            ...(bossBlocked ? { boss_failed: true } : {}),
             evaluator_tag: "rubric",
             intent: "on_task",
-            reply:
-              "Dev preview mode (no GEMINI_API_KEY set): saved your response! Add GEMINI_API_KEY to enable rubric grading.",
+            reply: bossBlocked
+              ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+              : "Dev preview mode (no GEMINI_API_KEY set): saved your response! Add GEMINI_API_KEY to enable rubric grading.",
             llm_called: false,
-            coach_source: "static",
+            coach_source: bossBlocked ? "boss_block" : "static",
           };
         }
       }
@@ -283,10 +319,10 @@ export async function POST(req: NextRequest) {
       const prevUnlocked = new Set(
         prevMap.filter((n) => n.status !== "locked").map((n) => n.id),
       );
-      const currentProgress =
-        store.progress.get(node.id) ?? getDefaultNodeProgress();
       const isCorrect = payload.correct === true;
-      const shouldRecordOutcome = !skipOutcome && (isCorrect || input.hint_count >= 2);
+      const bossFailed = payload.boss_failed === true;
+      const shouldRecordOutcome =
+        !skipOutcome && (isCorrect || bossFailed || input.hint_count >= 2);
       let stepDownNodeId: string | null = null;
       let updatedProgress = currentProgress;
 
@@ -396,6 +432,8 @@ export async function POST(req: NextRequest) {
       prevMap.filter((n) => n.status !== "locked").map((n) => n.id),
     );
     const currentProgress = progressMap.get(node.id) ?? getDefaultNodeProgress();
+    const strikeCount: 0 | 1 =
+      currentProgress.consecutiveFailures >= 1 ? 1 : 0;
 
     let responsePayload: Record<string, unknown>;
     let intent: "on_task" | "off_topic" | "give_me_answer" = "on_task";
@@ -409,7 +447,7 @@ export async function POST(req: NextRequest) {
       if (!gen) {
         return NextResponse.json({ error: "Generator not found" }, { status: 404 });
       }
-      const generated = gen(input.card_seed);
+      const generated = gen(input.card_seed, tier);
       turnPrompt = generated.prompt;
 
       if (input.request_hint) {
@@ -432,7 +470,7 @@ export async function POST(req: NextRequest) {
           pacing_state: {
             arc_phase: "frontier",
             hint_count: input.hint_count,
-            strike_count: 0,
+            strike_count: strikeCount,
           },
         };
         const coached = await runSocraticCoach({
@@ -480,6 +518,19 @@ export async function POST(req: NextRequest) {
           llm_called: false,
           coach_source: "deterministic",
         };
+      } else if (input.is_boss_attempt) {
+        responsePayload = {
+          correct: false,
+          boss_failed: true,
+          evaluator_tag: "deterministic",
+          error_code: verdict.error_code,
+          intent: "on_task",
+          reply:
+            "Guardian blocked that hit! Review one practice card and try the Boss Stage again.",
+          hint_count: input.hint_count,
+          llm_called: false,
+          coach_source: "boss_block",
+        };
       } else if (input.hint_count >= 2) {
         responsePayload = {
           correct: false,
@@ -525,7 +576,7 @@ export async function POST(req: NextRequest) {
             pacing_state: {
               arc_phase: "frontier",
               hint_count: input.hint_count,
-              strike_count: 0,
+              strike_count: strikeCount,
             },
           };
           const coached = await runSocraticCoach({
@@ -568,17 +619,23 @@ export async function POST(req: NextRequest) {
         if (!Number.isNaN(idx) && card.sentences[idx]) {
           turnContent = card.sentences[idx];
         }
+        const bossBlocked = Boolean(input.is_boss_attempt && !correct);
         errorCode = correct ? null : "missing_evidence";
         responsePayload = {
           correct,
+          ...(bossBlocked ? { boss_failed: true } : {}),
           evaluator_tag: "deterministic",
           error_code: errorCode,
           intent: "on_task",
           reply: correct
-            ? "You found the exact clue sentence!"
-            : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
+            ? card.why_clue
+              ? `You found the clue! ${card.why_clue}`
+              : "You found the exact clue sentence!"
+            : bossBlocked
+              ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+              : "Re-read the passage carefully and tap the exact clue sentence that answers the question.",
           llm_called: false,
-          coach_source: "deterministic",
+          coach_source: bossBlocked ? "boss_block" : "deterministic",
         };
       } else {
         const reservation = await reserveBucketBudget("rubric", 2);
@@ -626,6 +683,7 @@ export async function POST(req: NextRequest) {
               graded.result.has_claim &&
               graded.result.reason_supports_claim &&
               graded.result.cites_specific_detail;
+            const bossBlocked = Boolean(input.is_boss_attempt && !passed);
             errorCode = !graded.result.has_claim
               ? "missing_claim"
               : !graded.result.reason_supports_claim
@@ -635,16 +693,19 @@ export async function POST(req: NextRequest) {
                   : null;
             responsePayload = {
               correct: passed,
+              ...(bossBlocked ? { boss_failed: true } : {}),
               evaluator_tag: "rubric",
               rubric: graded.result,
               error_code: errorCode,
               intent: "on_task",
               reply: passed
                 ? "Clear claim, reason, and text clue."
-                : graded.result.coach_hint ??
-                  "Add a clear claim, a reason, and one clue from the passage.",
+                : bossBlocked
+                  ? "Guardian blocked that hit! Review one practice card and try the Boss Stage again."
+                  : graded.result.coach_hint ??
+                    "Add a clear claim, a reason, and one clue from the passage.",
               llm_called: true,
-              coach_source: "gemini",
+              coach_source: bossBlocked ? "boss_block" : "gemini",
             };
           }
         }
@@ -652,7 +713,9 @@ export async function POST(req: NextRequest) {
     }
 
     const isCorrect = responsePayload.correct === true;
-    const shouldRecordOutcome = !skipOutcome && (isCorrect || input.hint_count >= 2);
+    const bossFailed = responsePayload.boss_failed === true;
+    const shouldRecordOutcome =
+      !skipOutcome && (isCorrect || bossFailed || input.hint_count >= 2);
     const hadNodeProgress = progressMap.has(node.id);
     let stepDownNodeId: string | null = null;
     let updatedProgress = currentProgress;

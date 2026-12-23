@@ -25,6 +25,7 @@ const PLACEMENT_ITEMS: ReadonlyArray<{ node_id: string; card_seed: string }> = [
   { node_id: "math-fractions-equiv", card_seed: "placement:math-fractions-equiv:v1" },
   { node_id: "logic-grid-2x2", card_seed: "placement:logic-grid-2x2:v1" },
   { node_id: "read-evidence-tap", card_seed: "tb-r1-bridge" },
+  { node_id: "math-balance-scale", card_seed: "placement:math-balance-scale:v1" },
 ];
 
 const PlacementSubmitSchema = z.object({
@@ -37,7 +38,7 @@ const PlacementSubmitSchema = z.object({
         answer: z.string().max(500),
       }),
     )
-    .max(5)
+    .max(6)
     .optional(),
 });
 
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
         score: 0,
         total: PLACEMENT_ITEMS.length,
         mastered_nodes: [],
+        unlocked_nodes: [],
         xp: XP_PLACEMENT,
       });
     }
@@ -162,6 +164,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const prevProgressMap = await loadChildProgressMap(pool, childId);
+    const prevUnlocked = new Set(
+      buildQuestMapView(NODES, prevProgressMap)
+        .filter((n) => n.status !== "locked")
+        .map((n) => n.id),
+    );
+
     const masteredNodes: string[] = [];
 
     if (
@@ -185,11 +194,29 @@ export async function POST(req: NextRequest) {
       masteredNodes.push("math-add-sub-bar");
     }
 
-    if (correctNodes.has("logic-grid-2x2")) {
+    if (
+      correctNodes.has("math-number-line-jumps") &&
+      correctNodes.has("math-balance-scale")
+    ) {
       await saveNodeProgress({
         pool,
         childId,
-        nodeId: "logic-grid-2x2",
+        nodeId: "math-number-line-jumps",
+        state: {
+          status: "mastered",
+          streak: 3,
+          consecutiveFailures: 0,
+          bossDueAt: null,
+          gapFlag: false,
+        },
+        evaluatorTag: "deterministic",
+      });
+      masteredNodes.push("math-number-line-jumps");
+    } else if (correctNodes.has("math-number-line-jumps")) {
+      await saveNodeProgress({
+        pool,
+        childId,
+        nodeId: "math-number-line-jumps",
         state: {
           status: "practicing",
           streak: 2,
@@ -201,11 +228,61 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (correctNodes.has("math-fractions-equiv")) {
+      await saveNodeProgress({
+        pool,
+        childId,
+        nodeId: "math-fractions-equiv",
+        state: {
+          status: "practicing",
+          streak: 2,
+          consecutiveFailures: 0,
+          bossDueAt: null,
+          gapFlag: false,
+        },
+        evaluatorTag: "deterministic",
+      });
+    }
+
+    if (correctNodes.has("logic-grid-2x2")) {
+      await saveNodeProgress({
+        pool,
+        childId,
+        nodeId: "logic-grid-2x2",
+        state: {
+          status: "mastered",
+          streak: 3,
+          consecutiveFailures: 0,
+          bossDueAt: null,
+          gapFlag: false,
+        },
+        evaluatorTag: "deterministic",
+      });
+      masteredNodes.push("logic-grid-2x2");
+    }
+
     if (correctNodes.has("read-evidence-tap")) {
       await saveNodeProgress({
         pool,
         childId,
         nodeId: "read-evidence-tap",
+        state: {
+          status: "mastered",
+          streak: 3,
+          consecutiveFailures: 0,
+          bossDueAt: null,
+          gapFlag: false,
+        },
+        evaluatorTag: "deterministic",
+      });
+      masteredNodes.push("read-evidence-tap");
+    }
+
+    if (correctNodes.has("math-balance-scale")) {
+      await saveNodeProgress({
+        pool,
+        childId,
+        nodeId: "math-balance-scale",
         state: {
           status: "practicing",
           streak: 2,
@@ -238,11 +315,15 @@ export async function POST(req: NextRequest) {
 
     const progressMap = await loadChildProgressMap(pool, childId);
     const questMap = buildQuestMapView(NODES, progressMap);
+    const unlockedNodes = questMap
+      .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
+      .map((n) => n.id);
 
     return NextResponse.json({
       score: correctNodes.size,
       total: PLACEMENT_ITEMS.length,
       mastered_nodes: masteredNodes,
+      unlocked_nodes: unlockedNodes,
       xp,
       quest_map: questMap,
     });

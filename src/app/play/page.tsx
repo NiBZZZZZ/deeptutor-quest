@@ -59,19 +59,24 @@ interface PlacementCard {
   card?: TrackBCard;
 }
 
+interface PlacementSummary {
+  score: number;
+  total: number;
+  unlocked_nodes: Array<{ id: string; title: string }>;
+  mastered_nodes: string[];
+}
+
 export default function PlayPage() {
   const [sessionId, setSessionId] = useState<string>("dev-session-1");
   const [mapNodes, setMapNodes] = useState<QuestMapNodeView[]>(() =>
     buildQuestMapView(NODES, new Map()),
   );
+  const [viewMode, setViewMode] = useState<"play" | "map">("play");
   const [activeNodeId, setActiveNodeId] = useState<string>(NODES[0].id);
   const [activeCard, setActiveCard] = useState<ActiveCardResponse | null>(null);
   const [answer, setAnswer] = useState("");
   const [hintCount, setHintCount] = useState<0 | 1 | 2>(0);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [coachSource, setCoachSource] = useState<
-    "gemini" | "static" | "fallback" | "deterministic" | null
-  >(null);
   const [rubricResult, setRubricResult] = useState<TrackBRubricResult | null>(null);
   const [walkthroughSteps, setWalkthroughSteps] = useState<string[]>([]);
   const [canonicalAnswer, setCanonicalAnswer] = useState<string | undefined>(undefined);
@@ -81,7 +86,11 @@ export default function PlayPage() {
   const [isBossAttempt, setIsBossAttempt] = useState(false);
   const [bossShields, setBossShields] = useState<number>(TOTAL_BOSS_SHIELDS);
   const [bossDefeated, setBossDefeated] = useState(false);
+  const [bossBlocked, setBossBlocked] = useState(false);
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
+  const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
+  const [sessionSolvedCount, setSessionSolvedCount] = useState<number>(0);
+  const [sessionXpCount, setSessionXpCount] = useState<number>(0);
   const [nodeProgress, setNodeProgress] = useState<NodeProgressSummary | null>(null);
   const [newlyUnlocked, setNewlyUnlocked] = useState<Array<{ id: string; title: string }>>([]);
   const [stepDownNodeId, setStepDownNodeId] = useState<string | null>(null);
@@ -109,6 +118,7 @@ export default function PlayPage() {
   >([]);
   const [placementCurrentAnswer, setPlacementCurrentAnswer] = useState("");
   const [placementBusy, setPlacementBusy] = useState(false);
+  const [placementSummary, setPlacementSummary] = useState<PlacementSummary | null>(null);
 
   async function loadCard(
     nodeId: string,
@@ -117,15 +127,16 @@ export default function PlayPage() {
     resetShields: boolean = true,
   ) {
     setActiveNodeId(nodeId);
+    setViewMode("play");
     setAnswer("");
     setHintCount(0);
     setFeedback(null);
-    setCoachSource(null);
     setRubricResult(null);
     setWalkthroughSteps([]);
     setCanonicalAnswer(undefined);
     setSolved(false);
     setWalkthrough(false);
+    setBossBlocked(false);
     setIsBossAttempt(bossMode);
     if (bossMode && resetShields) {
       setBossShields(TOTAL_BOSS_SHIELDS);
@@ -148,8 +159,14 @@ export default function PlayPage() {
     } else {
       setNodeProgress(null);
     }
+
     const query = new URLSearchParams({ node_id: nodeId });
     if (prevSeed) query.set("prev_seed", prevSeed);
+    if (bossMode) {
+      query.set("boss", "true");
+    } else if (mapEntry && mapEntry.status === "mastered") {
+      query.set("tier", mapEntry.streak >= 6 ? "3" : "2");
+    }
     const res = await fetch(`/api/session/next-card?${query.toString()}`);
     if (!res.ok) return;
     const data = (await res.json()) as ActiveCardResponse;
@@ -157,6 +174,9 @@ export default function PlayPage() {
   }
 
   function startSession(childProfile?: ChildProfile | null) {
+    setSessionSolvedCount(0);
+    setSessionXpCount(0);
+    setRankUpBanner(null);
     fetch("/api/session/start", { method: "POST" })
       .then((res) => res.json())
       .then(
@@ -192,6 +212,7 @@ export default function PlayPage() {
             setPlacementIdx(0);
             setPlacementAnswers([]);
             setPlacementCurrentAnswer("");
+            setPlacementSummary(null);
             setShowPlacement(true);
           }
         })
@@ -234,6 +255,7 @@ export default function PlayPage() {
         },
       )
       .catch(() => setAuthState("unpaired"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -301,6 +323,7 @@ export default function PlayPage() {
     const profile = data.active_child ?? children.find((c) => c.id === selectedChildId) ?? null;
     setActiveChild(profile);
     setPinInput("");
+    setWrapped(false);
     setAuthState("ready");
     startSession(profile);
   }
@@ -309,6 +332,8 @@ export default function PlayPage() {
     await fetch("/api/child/lock", { method: "POST" });
     setActiveChild(null);
     setShowPlacement(false);
+    setPlacementSummary(null);
+    setWrapped(false);
     setPinInput("");
     setPinError(null);
     setAuthState("locked");
@@ -326,6 +351,7 @@ export default function PlayPage() {
         setActiveChild((prev) => (prev ? { ...prev, placement_completed: true } : prev));
       }
       setShowPlacement(false);
+      setViewMode("map");
     } finally {
       setPlacementBusy(false);
     }
@@ -354,6 +380,10 @@ export default function PlayPage() {
         body: JSON.stringify({ answers: nextAnswers }),
       });
       const data = (await res.json()) as {
+        score?: number;
+        total?: number;
+        mastered_nodes?: string[];
+        unlocked_nodes?: Array<{ id: string; title: string }>;
         xp?: number;
         quest_map?: QuestMapNodeView[];
       };
@@ -367,7 +397,12 @@ export default function PlayPage() {
             }
           : prev,
       );
-      setShowPlacement(false);
+      setPlacementSummary({
+        score: data.score ?? 0,
+        total: data.total ?? placementCards.length,
+        mastered_nodes: data.mastered_nodes ?? [],
+        unlocked_nodes: data.unlocked_nodes ?? [],
+      });
     } finally {
       setPlacementBusy(false);
     }
@@ -394,10 +429,8 @@ export default function PlayPage() {
       const data = (await res.json()) as {
         reply?: string;
         hint_count?: 0 | 1 | 2;
-        coach_source?: "gemini" | "static" | "fallback" | "deterministic";
       };
       setFeedback(data.reply ?? "Try breaking the problem into one smaller step.");
-      setCoachSource(data.coach_source ?? "static");
       if (data.hint_count !== undefined) setHintCount(data.hint_count);
     } finally {
       setSubmitting(false);
@@ -408,6 +441,10 @@ export default function PlayPage() {
     if (!activeCard || !value.trim() || submitting || solved) return;
     setSubmitting(true);
     try {
+      const prevRankLevel = getRankForXp(
+        activeChild?.xp ?? 0,
+        activeChild?.theme ?? "anime_guild",
+      ).level;
       const isFinalBossHit = isBossAttempt && bossShields === 1;
       const res = await fetch("/api/tutor/turn", {
         method: "POST",
@@ -428,12 +465,12 @@ export default function PlayPage() {
         hint_count?: 0 | 1 | 2;
         correct?: boolean;
         walkthrough?: boolean;
+        boss_failed?: boolean;
         canonical_answer?: string;
         walkthrough_steps?: string[];
         rubric?: TrackBRubricResult;
         xp_earned?: number;
         total_xp?: number;
-        coach_source?: "gemini" | "static" | "fallback" | "deterministic" | "walkthrough";
         node_progress?: NodeProgressSummary;
         step_down_node_id?: string | null;
         newly_unlocked_nodes?: Array<{ id: string; title: string }>;
@@ -442,29 +479,48 @@ export default function PlayPage() {
 
       setFeedback(data.reply ?? "Checked.");
       setRubricResult(data.rubric ?? null);
-      setCoachSource(
-        data.coach_source === "walkthrough" ? "static" : (data.coach_source ?? null),
-      );
       if (data.quest_map) setMapNodes(data.quest_map);
       if (data.node_progress) setNodeProgress(data.node_progress);
       if (data.newly_unlocked_nodes) setNewlyUnlocked(data.newly_unlocked_nodes);
       if (data.step_down_node_id) setStepDownNodeId(data.step_down_node_id);
-      if (typeof data.xp_earned === "number") setLastXpEarned(data.xp_earned);
-      if (typeof data.total_xp === "number") {
-        setActiveChild((prev) => (prev ? { ...prev, xp: data.total_xp! } : prev));
-      } else if (data.xp_earned && data.xp_earned > 0) {
-        setActiveChild((prev) => (prev ? { ...prev, xp: prev.xp + data.xp_earned! } : prev));
+
+      const gained = typeof data.xp_earned === "number" ? data.xp_earned : 0;
+      setLastXpEarned(gained);
+      if (gained > 0) setSessionXpCount((x) => x + gained);
+
+      const nextXp =
+        typeof data.total_xp === "number"
+          ? data.total_xp
+          : (activeChild?.xp ?? 0) + gained;
+      if (activeChild) {
+        setActiveChild({ ...activeChild, xp: nextXp });
+        const nextRank = getRankForXp(nextXp, activeChild.theme);
+        if (nextRank.level > prevRankLevel) {
+          setRankUpBanner(`Level Up! You reached ${nextRank.title}!`);
+        }
       }
 
       if (data.correct) {
         setSolved(true);
         setWalkthrough(false);
+        setBossBlocked(false);
         setHintCount(0);
+        setSessionSolvedCount((c) => c + 1);
         if (isBossAttempt) {
           const nextShields = Math.max(0, bossShields - 1);
           setBossShields(nextShields);
-          if (nextShields === 0) setBossDefeated(true);
+          // Only celebrate Boss Defeated if server confirms mastery!
+          if (nextShields === 0 && data.node_progress?.status === "mastered") {
+            setBossDefeated(true);
+          } else if (nextShields === 0) {
+            setIsBossAttempt(false);
+            setBossShields(TOTAL_BOSS_SHIELDS);
+          }
         }
+      } else if (data.boss_failed || isBossAttempt) {
+        setBossBlocked(true);
+        setIsBossAttempt(false);
+        setBossShields(TOTAL_BOSS_SHIELDS);
       } else if (data.walkthrough) {
         setWalkthrough(true);
         setCanonicalAnswer(data.canonical_answer);
@@ -485,13 +541,19 @@ export default function PlayPage() {
         activeCard.widget?.kind === "logic_grid" ||
         activeCard.widget?.kind === "robot_grid"),
   );
+  const isTapOnlyWidget = Boolean(
+    activeCard &&
+      (activeCard.widget?.kind === "logic_grid" ||
+        activeCard.widget?.kind === "robot_grid" ||
+        (activeCard.track === "B" && activeCard.card?.rung === 1)),
+  );
   const theme = THEMES[activeChild?.theme ?? "anime_guild"] ?? THEMES.anime_guild;
-  const rank = getRankForXp(activeChild?.xp ?? 0);
+  const rank = getRankForXp(activeChild?.xp ?? 0, activeChild?.theme ?? "anime_guild");
 
   if (authState === "loading") {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center p-6 text-center">
-        <p className="text-sm font-medium text-slate-600">Loading Quest Workspace...</p>
+        <p className="text-sm font-medium text-slate-600">Loading DeepTutor Quest...</p>
       </main>
     );
   }
@@ -500,16 +562,16 @@ export default function PlayPage() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
         <h1 className="text-2xl font-bold text-slate-900">
-          This Device Isn&apos;t Paired Yet
+          This Device Isn&apos;t Ready Yet
         </h1>
         <p className="text-sm text-slate-600">
-          Ask a parent to sign in and pair this device before starting a quest.
+          Ask a parent to sign in and connect this device before starting a quest.
         </p>
         <Link
           href="/parent"
           className="min-h-12 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white hover:bg-indigo-700"
         >
-          Parent: Pair This Device →
+          Parent Setup →
         </Link>
       </main>
     );
@@ -536,7 +598,7 @@ export default function PlayPage() {
                     setPinInput("");
                     setPinError(null);
                   }}
-                  className={`flex min-w-24 flex-col items-center gap-1 rounded-2xl border-2 px-4 py-3 transition ${
+                  className={`flex min-h-20 min-w-24 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-4 py-3 transition ${
                     selected
                       ? "border-indigo-600 bg-indigo-50 text-indigo-950"
                       : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300"
@@ -607,11 +669,161 @@ export default function PlayPage() {
 
   if (wrapped) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 p-6 text-center">
-        <h1 className="text-2xl font-bold text-slate-900">Quest Complete for Today</h1>
-        <p className="text-slate-600">
-          Your daily timer is done. Come back tomorrow for the next Boss Stage!
-        </p>
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center gap-5 p-6 text-center">
+        <span className="text-5xl">{activeChild?.avatar ?? "🦊"}</span>
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold text-slate-900">Quest Complete for Today!</h1>
+          <p className="text-sm text-slate-600">
+            Great work{activeChild ? `, ${activeChild.display_name}` : ""}! Your daily timer is done.
+          </p>
+        </div>
+        <div className="grid w-full grid-cols-2 gap-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase text-slate-500">Solved Today</p>
+            <p className="mt-1 text-2xl font-bold text-slate-900">{sessionSolvedCount}</p>
+          </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold uppercase text-slate-500">XP Earned</p>
+            <p className="mt-1 text-2xl font-bold text-indigo-700">+{sessionXpCount}</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleSwitchKid()}
+          className="min-h-12 w-full rounded-xl bg-indigo-600 px-6 text-base font-bold text-white hover:bg-indigo-700"
+        >
+          Switch Kid
+        </button>
+      </main>
+    );
+  }
+
+  // Full-focus Placement Quest (no Quest Map or background card competing for attention!)
+  if (showPlacement) {
+    const currentPlacementCard = placementCards[placementIdx];
+    return (
+      <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-5 p-4 sm:p-6">
+        {placementSummary ? (
+          <section className="space-y-5 rounded-3xl border-2 border-emerald-300 bg-emerald-50 p-6 text-center">
+            <span className="text-5xl">🎉</span>
+            <div className="space-y-1">
+              <h1 className="text-2xl font-bold text-slate-900">Your Starting Map Is Ready!</h1>
+              <p className="text-sm text-slate-700">
+                You scored <strong>{placementSummary.score} / {placementSummary.total}</strong> and earned <strong>+20 XP</strong>.
+              </p>
+            </div>
+            {placementSummary.unlocked_nodes.length > 0 && (
+              <div className="rounded-2xl border border-emerald-200 bg-white p-4 text-sm text-slate-800">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
+                  Unlocked Right Away
+                </p>
+                <p className="mt-1 font-semibold">
+                  {placementSummary.unlocked_nodes.map((n) => n.title).join(", ")}
+                </p>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowPlacement(false);
+                setPlacementSummary(null);
+                setViewMode("map");
+              }}
+              className="min-h-12 rounded-xl bg-emerald-600 px-8 text-base font-bold text-white hover:bg-emerald-700"
+            >
+              Open My Quest Map →
+            </button>
+          </section>
+        ) : (
+          currentPlacementCard && (
+            <section className="space-y-4 rounded-3xl border-2 border-indigo-300 bg-white p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
+                  Find My Level · {placementIdx + 1} / {placementCards.length}
+                </p>
+                <div className="flex items-center gap-2">
+                  <ReadAloudButton
+                    text={
+                      currentPlacementCard.track === "A"
+                        ? currentPlacementCard.prompt
+                        : `${currentPlacementCard.card?.passage ?? ""} ${currentPlacementCard.card?.prompt ?? ""}`
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSkipPlacement()}
+                    className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Skip
+                  </button>
+                </div>
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">{currentPlacementCard.prompt}</h1>
+
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "number_line_bar" && (
+                  <NumberLineBarModel widget={currentPlacementCard.widget} />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "logic_grid" && (
+                  <LogicDeductionGrid
+                    widget={currentPlacementCard.widget}
+                    selectedAnswer={placementCurrentAnswer}
+                    onSelectAnswer={setPlacementCurrentAnswer}
+                  />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "fraction_remainder" && (
+                  <FractionRemainderSlots
+                    widget={currentPlacementCard.widget}
+                    onChangeValue={setPlacementCurrentAnswer}
+                    onSubmit={() => void handleNextPlacementCard()}
+                  />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "balance_scale" && (
+                  <BalanceScale widget={currentPlacementCard.widget} />
+                )}
+              {currentPlacementCard.track === "B" && currentPlacementCard.card && (
+                <ScaffoldedResponse
+                  card={currentPlacementCard.card}
+                  value={placementCurrentAnswer}
+                  onChange={setPlacementCurrentAnswer}
+                />
+              )}
+
+              <div className="flex flex-wrap gap-3">
+                {currentPlacementCard.track === "A" &&
+                  (currentPlacementCard.widget?.kind === "number_line_bar" ||
+                    currentPlacementCard.widget?.kind === "balance_scale") && (
+                    <input
+                      type="text"
+                      value={placementCurrentAnswer}
+                      onChange={(e) => setPlacementCurrentAnswer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleNextPlacementCard();
+                        }
+                      }}
+                      placeholder="Type your answer..."
+                      className="min-h-12 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-base"
+                    />
+                  )}
+                <button
+                  type="button"
+                  disabled={placementBusy || !placementCurrentAnswer.trim()}
+                  onClick={() => void handleNextPlacementCard()}
+                  className="min-h-12 rounded-xl bg-indigo-600 px-6 text-base font-bold text-white hover:bg-indigo-700 disabled:bg-slate-400"
+                >
+                  {placementIdx + 1 === placementCards.length
+                    ? "Finish (+20 XP)"
+                    : "Next →"}
+                </button>
+              </div>
+            </section>
+          )
+        )}
       </main>
     );
   }
@@ -619,34 +831,33 @@ export default function PlayPage() {
   const remainingSeconds = Math.max(0, maxMinutes * 60 - activeSeconds);
   const minsLeft = Math.floor(remainingSeconds / 60);
   const secsLeft = remainingSeconds % 60;
-  const countdownText = `${String(minsLeft).padStart(2, "0")}:${String(secsLeft).padStart(2, "0")} left`;
+  const countdownText = `${String(minsLeft).padStart(2, "0")}:${String(secsLeft).padStart(2, "0")}`;
   const phaseLabel =
     arcPhase === "warmup" ? "Warm-up" : arcPhase === "closer" ? "Wrap-up" : "Frontier";
-  const currentPlacementCard = placementCards[placementIdx];
 
   return (
-    <main className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="text-3xl">{activeChild?.avatar ?? "🦊"}</span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold text-slate-900">
-                {activeChild ? `${activeChild.display_name}'s Quest` : "Quest Workspace"}
-              </h1>
-              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}>
-                {theme.emoji} {rank.title} · {rank.xp} XP
-              </span>
-            </div>
-            <p className="text-xs text-slate-500">{theme.greeting}</p>
-          </div>
+    <main className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
+      {/* Compact Focus Header */}
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode(viewMode === "map" ? "play" : "map")}
+            className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-bold text-slate-800 shadow-sm hover:bg-slate-50"
+          >
+            {viewMode === "map" ? "← Back to Quest" : "🗺️ Quest Map"}
+          </button>
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${theme.badgeClass}`}>
+            {activeChild?.avatar ?? "🦊"} {rank.title} · {rank.xp} XP
+          </span>
         </div>
+
         <div className="flex items-center gap-2">
           <span
-            className={`rounded-full px-3 py-1 text-xs font-bold ${
+            className={`rounded-full px-3 py-1.5 text-xs font-bold ${
               remainingSeconds <= 300
                 ? "bg-amber-100 text-amber-800"
-                : "bg-indigo-100 text-indigo-800"
+                : "bg-slate-100 text-slate-700"
             }`}
           >
             {countdownText} · {phaseLabel}
@@ -655,7 +866,7 @@ export default function PlayPage() {
             <button
               type="button"
               onClick={() => void handleSwitchKid()}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
               Switch Kid
             </button>
@@ -663,400 +874,340 @@ export default function PlayPage() {
         </div>
       </header>
 
-      {/* XP progress bar */}
-      <div className="space-y-1">
-        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-          <div
-            className="h-full rounded-full bg-indigo-600 transition-all"
-            style={{ width: `${rank.progressPct}%` }}
-          />
+      {/* Subtle Rank-Up Celebration */}
+      {rankUpBanner && (
+        <div className="flex items-center justify-between rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-sm font-bold text-indigo-900">
+          <span>🏆 {rankUpBanner}</span>
+          <button
+            type="button"
+            onClick={() => setRankUpBanner(null)}
+            className="min-h-8 px-2 text-xs font-semibold text-indigo-700 hover:underline"
+          >
+            Dismiss
+          </button>
         </div>
-        <p className="text-[11px] font-medium text-slate-500">
-          Level {rank.level} · {rank.title}
-          {rank.nextLevelXp !== null ? ` (${rank.nextLevelXp - rank.xp} XP to next rank)` : " (Max rank!)"}
-        </p>
-      </div>
-
-      {showPlacement && currentPlacementCard && (
-        <section className="space-y-4 rounded-2xl border-2 border-indigo-400 bg-indigo-50 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-indigo-700">
-                5-Minute Placement Quest · {placementIdx + 1} / {placementCards.length}
-              </p>
-              <h2 className="text-lg font-bold text-slate-900">
-                {currentPlacementCard.prompt}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleSkipPlacement()}
-              className="rounded-lg border border-indigo-300 bg-white px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-            >
-              Skip for now
-            </button>
-          </div>
-          {currentPlacementCard.track === "A" &&
-            currentPlacementCard.widget?.kind === "number_line_bar" && (
-              <NumberLineBarModel widget={currentPlacementCard.widget} />
-            )}
-          {currentPlacementCard.track === "A" &&
-            currentPlacementCard.widget?.kind === "logic_grid" && (
-              <LogicDeductionGrid
-                widget={currentPlacementCard.widget}
-                selectedAnswer={placementCurrentAnswer}
-                onSelectAnswer={setPlacementCurrentAnswer}
-              />
-            )}
-          {currentPlacementCard.track === "A" &&
-            currentPlacementCard.widget?.kind === "fraction_remainder" && (
-              <FractionRemainderSlots
-                widget={currentPlacementCard.widget}
-                onChangeValue={setPlacementCurrentAnswer}
-              />
-            )}
-          {currentPlacementCard.track === "B" && currentPlacementCard.card && (
-            <ScaffoldedResponse
-              card={currentPlacementCard.card}
-              value={placementCurrentAnswer}
-              onChange={setPlacementCurrentAnswer}
-            />
-          )}
-          <div className="flex flex-wrap gap-3">
-            {currentPlacementCard.track === "A" &&
-              currentPlacementCard.widget?.kind === "number_line_bar" && (
-                <input
-                  type="text"
-                  value={placementCurrentAnswer}
-                  onChange={(e) => setPlacementCurrentAnswer(e.target.value)}
-                  placeholder="Type your answer..."
-                  className="min-h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm"
-                />
-              )}
-            <button
-              type="button"
-              disabled={placementBusy || !placementCurrentAnswer.trim()}
-              onClick={() => void handleNextPlacementCard()}
-              className="min-h-11 rounded-xl bg-indigo-600 px-6 text-sm font-bold text-white hover:bg-indigo-700 disabled:bg-slate-400"
-            >
-              {placementIdx + 1 === placementCards.length ? "Finish Placement (+20 XP)" : "Next Question →"}
-            </button>
-          </div>
-        </section>
       )}
 
       {remainingSeconds <= 300 && remainingSeconds > 0 && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900">
           5 minutes left — finish this card for a strong closer!
         </div>
       )}
 
-      <QuestMap
-        nodes={mapNodes}
-        activeNodeId={activeNodeId}
-        onSelectNode={(nodeId) => {
-          const target = mapNodes.find((n) => n.id === nodeId);
-          void loadCard(nodeId, Boolean(target?.bossReady), undefined, true);
-        }}
-      />
+      {viewMode === "map" ? (
+        <QuestMap
+          nodes={mapNodes}
+          activeNodeId={activeNodeId}
+          onSelectNode={(nodeId) => {
+            const target = mapNodes.find((n) => n.id === nodeId);
+            void loadCard(nodeId, Boolean(target?.bossReady), undefined, true);
+          }}
+        />
+      ) : (
+        activeCard && (
+          <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            {isBossAttempt && (
+              <GuardianBossBanner
+                nodeTitle={activeCard.node.title}
+                shieldsRemaining={bossShields}
+                totalShields={TOTAL_BOSS_SHIELDS}
+                bossTitle={theme.bossTitle}
+              />
+            )}
 
-      {activeCard && (
-        <section className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-5">
-          {isBossAttempt && (
-            <GuardianBossBanner
-              nodeTitle={activeCard.node.title}
-              shieldsRemaining={bossShields}
-              totalShields={TOTAL_BOSS_SHIELDS}
-              bossTitle={theme.bossTitle}
-            />
-          )}
-
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
-                  {activeCard.node.title}
-                </p>
-                {activeMapNode?.status === "mastered" && !isBossAttempt && (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                    Mastered
-                  </span>
-                )}
-                {nodeProgress &&
-                  activeCard.node.id === activeNodeId &&
-                  !isBossAttempt &&
-                  activeMapNode?.status !== "mastered" && (
-                    <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                      Streak: {Math.min(3, nodeProgress.streak)}/3
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
+                    {activeCard.node.title}
+                  </p>
+                  {activeMapNode?.status === "mastered" && !isBossAttempt && (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                      Mastered
                     </span>
                   )}
+                  {nodeProgress &&
+                    activeCard.node.id === activeNodeId &&
+                    !isBossAttempt &&
+                    activeMapNode?.status !== "mastered" && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                        Streak: {Math.min(3, nodeProgress.streak)}/3
+                      </span>
+                    )}
+                </div>
+                <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
+                  {activeCard.track === "A" ? activeCard.prompt : activeCard.card?.prompt}
+                </h1>
               </div>
-              <h2 className="mt-1 text-lg font-bold text-slate-900">
-                {activeCard.track === "A" ? activeCard.prompt : activeCard.card?.prompt}
-              </h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <ReadAloudButton
-                text={
-                  activeCard.track === "A"
-                    ? (activeCard.prompt ?? "")
-                    : `${activeCard.card?.passage ?? ""} ${activeCard.card?.prompt ?? ""}`
-                }
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void loadCard(
-                    activeCard.node.id,
-                    isBossAttempt,
-                    activeCard.card_seed,
-                    false,
-                  )
-                }
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                New Problem
-              </button>
-            </div>
-          </div>
 
-          {activeCard.track === "A" && activeCard.widget?.kind === "number_line_bar" && (
-            <NumberLineBarModel key={activeCard.card_seed} widget={activeCard.widget} />
-          )}
-          {activeCard.track === "A" && activeCard.widget?.kind === "logic_grid" && (
-            <LogicDeductionGrid
-              key={activeCard.card_seed}
-              widget={activeCard.widget}
-              selectedAnswer={answer}
-              onSelectAnswer={setAnswer}
-            />
-          )}
-          {activeCard.track === "A" && activeCard.widget?.kind === "fraction_remainder" && (
-            <FractionRemainderSlots
-              key={activeCard.card_seed}
-              widget={activeCard.widget}
-              onChangeValue={setAnswer}
-            />
-          )}
-          {activeCard.track === "A" && activeCard.widget?.kind === "balance_scale" && (
-            <BalanceScale key={activeCard.card_seed} widget={activeCard.widget} />
-          )}
-          {activeCard.track === "A" && activeCard.widget?.kind === "robot_grid" && (
-            <RobotGridWidget
-              key={activeCard.card_seed}
-              widget={activeCard.widget}
-              selectedAnswer={answer}
-              onSelectAnswer={setAnswer}
-            />
-          )}
-          {activeCard.track === "A" && activeCard.widget?.kind === "real_world_card" && (
-            <RealWorldWidget key={activeCard.card_seed} widget={activeCard.widget} />
-          )}
-          {activeCard.track === "B" && activeCard.card && (
-            <ScaffoldedResponse
-              key={activeCard.card_seed}
-              card={activeCard.card}
-              value={answer}
-              onChange={setAnswer}
-            />
-          )}
-
-          {activeCard.track === "A" && <ScratchpadCanvas resetKey={activeCard.card_seed} />}
-
-          {walkthrough ? (
-            <div className="space-y-3">
-              <VisualWalkthrough
-                canonicalAnswer={canonicalAnswer}
-                steps={walkthroughSteps}
-                fallbackReply={feedback ?? undefined}
-              />
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void loadCard(
-                      activeCard.node.id,
-                      isBossAttempt,
-                      activeCard.card_seed,
-                      false,
-                    )
+              <div className="flex items-center gap-2">
+                <ReadAloudButton
+                  text={
+                    activeCard.track === "A"
+                      ? (activeCard.prompt ?? "")
+                      : `${activeCard.card?.passage ?? ""} ${activeCard.card?.prompt ?? ""}`
                   }
-                  className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
-                >
-                  Try a Fresh Problem →
-                </button>
-                {stepDownNodeId && (
-                  <button
-                    type="button"
-                    onClick={() => void loadCard(stepDownNodeId, false)}
-                    className="min-h-12 rounded-xl border border-amber-400 bg-white px-5 text-sm font-bold text-amber-900 hover:bg-amber-100"
-                  >
-                    Practice prerequisite step first →
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : !solved ? (
-            <>
-              <div className="flex flex-col gap-3 sm:flex-row">
-                {!hasDedicatedInput && (
-                  <input
-                    type="text"
-                    value={answer}
-                    onChange={(e) => setAnswer(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void submitAnswer(answer, "text");
-                      }
-                    }}
-                    placeholder="Type your answer..."
-                    className="min-h-12 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-base"
-                  />
-                )}
-                <button
-                  type="button"
-                  disabled={submitting || !answer.trim()}
-                  onClick={() => void submitAnswer(answer, "text")}
-                  className="min-h-12 rounded-xl bg-indigo-600 px-6 text-base font-bold text-white hover:bg-indigo-700 disabled:bg-slate-400"
-                >
-                  {submitting ? "Checking..." : "Submit"}
-                </button>
-                {activeCard.track === "A" && !isBossAttempt && (
-                  <button
-                    type="button"
-                    disabled={submitting || hintCount >= 2}
-                    onClick={() => void requestHint()}
-                    className="min-h-12 rounded-xl border border-purple-300 bg-purple-50 px-4 text-sm font-bold text-purple-800 hover:bg-purple-100 disabled:opacity-50"
-                  >
-                    Ask AI Coach ({2 - hintCount} left)
-                  </button>
-                )}
-              </div>
-
-              <PushToTalkInput
-                nodeId={activeCard.node.id}
-                onSend={(text, mode) => {
-                  setAnswer(text);
-                  void submitAnswer(text, mode);
-                }}
-              />
-            </>
-          ) : (
-            <div className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-base font-bold text-emerald-900">
-                  {bossDefeated
-                    ? `🏆 ${theme.bossTitle} Defeated!`
-                    : isBossAttempt
-                      ? `Shield Broken! ${bossShields} left.`
-                      : (feedback ?? "Solved!")}
-                </p>
-                <div className="flex items-center gap-2">
-                  {lastXpEarned > 0 && (
-                    <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
-                      +{lastXpEarned} XP
-                    </span>
-                  )}
-                  {nodeProgress && !isBossAttempt && (
-                    <span className="rounded-full bg-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
-                      {nodeProgress.status === "mastered"
-                        ? "Node Mastered!"
-                        : nodeProgress.boss_ready
-                          ? "Boss Stage Ready!"
-                          : `Streak ${nodeProgress.streak}/3`}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {rubricResult && <RubricChecklist rubric={rubricResult} />}
-
-              {newlyUnlocked.length > 0 && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                  Unlocked on Quest Map:{" "}
-                  <strong>{newlyUnlocked.map((n) => n.title).join(", ")}</strong>
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-3">
-                {isBossAttempt && !bossDefeated ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void loadCard(activeCard.node.id, true, activeCard.card_seed, false)
-                    }
-                    className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
-                  >
-                    Next Boss Hit ({bossShields} shields left) →
-                  </button>
-                ) : (
+                />
+                {!isBossAttempt && (
                   <button
                     type="button"
                     onClick={() =>
                       void loadCard(
                         activeCard.node.id,
-                        Boolean(nodeProgress?.boss_ready) && !bossDefeated,
+                        false,
                         activeCard.card_seed,
-                        true,
+                        false,
                       )
                     }
-                    className="min-h-12 rounded-xl bg-emerald-600 px-6 text-base font-bold text-white hover:bg-emerald-700"
+                    className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                   >
-                    {nodeProgress?.boss_ready && !bossDefeated
-                      ? "⚔️ Challenge Boss Stage →"
-                      : "Next Problem →"}
+                    New Problem
                   </button>
                 )}
-                {newlyUnlocked.length > 0 && (
+              </div>
+            </div>
+
+            {activeCard.track === "A" && activeCard.widget?.kind === "number_line_bar" && (
+              <NumberLineBarModel key={activeCard.card_seed} widget={activeCard.widget} />
+            )}
+            {activeCard.track === "A" && activeCard.widget?.kind === "logic_grid" && (
+              <LogicDeductionGrid
+                key={activeCard.card_seed}
+                widget={activeCard.widget}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && activeCard.widget?.kind === "fraction_remainder" && (
+              <FractionRemainderSlots
+                key={activeCard.card_seed}
+                widget={activeCard.widget}
+                onChangeValue={setAnswer}
+                onSubmit={() => void submitAnswer(answer, "text")}
+              />
+            )}
+            {activeCard.track === "A" && activeCard.widget?.kind === "balance_scale" && (
+              <BalanceScale key={activeCard.card_seed} widget={activeCard.widget} />
+            )}
+            {activeCard.track === "A" && activeCard.widget?.kind === "robot_grid" && (
+              <RobotGridWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && activeCard.widget?.kind === "real_world_card" && (
+              <RealWorldWidget key={activeCard.card_seed} widget={activeCard.widget} />
+            )}
+            {activeCard.track === "B" && activeCard.card && (
+              <ScaffoldedResponse
+                key={activeCard.card_seed}
+                card={activeCard.card}
+                value={answer}
+                onChange={setAnswer}
+                onSubmit={() => void submitAnswer(answer, "text")}
+              />
+            )}
+
+            {activeCard.track === "A" && <ScratchpadCanvas resetKey={activeCard.card_seed} />}
+
+            {walkthrough ? (
+              <div className="space-y-3">
+                <VisualWalkthrough
+                  canonicalAnswer={canonicalAnswer}
+                  steps={walkthroughSteps}
+                  fallbackReply={feedback ?? undefined}
+                />
+                <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
-                    onClick={() => void loadCard(newlyUnlocked[0].id, false)}
-                    className="min-h-12 rounded-xl border border-indigo-300 bg-white px-5 text-base font-bold text-indigo-700 hover:bg-indigo-50"
+                    onClick={() =>
+                      void loadCard(
+                        activeCard.node.id,
+                        false,
+                        activeCard.card_seed,
+                        false,
+                      )
+                    }
+                    className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
                   >
-                    Try {newlyUnlocked[0].title}
+                    Try a Fresh Problem →
                   </button>
-                )}
+                  {stepDownNodeId && (
+                    <button
+                      type="button"
+                      onClick={() => void loadCard(stepDownNodeId, false)}
+                      className="min-h-12 rounded-xl border border-amber-400 bg-white px-5 text-sm font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      Practice prerequisite step first →
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-
-          {!solved && !walkthrough && feedback && (
-            <div className="space-y-2 rounded-xl border border-indigo-200 bg-white p-4 text-sm font-medium text-slate-800">
-              <div className="flex items-center justify-between gap-2">
-                {coachSource && (
-                  <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                      coachSource === "gemini"
-                        ? "bg-purple-100 text-purple-800"
-                        : coachSource === "fallback"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-slate-100 text-slate-700"
-                    }`}
+            ) : !solved ? (
+              <>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  {!hasDedicatedInput && (
+                    <input
+                      type="text"
+                      value={answer}
+                      onChange={(e) => setAnswer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void submitAnswer(answer, "text");
+                        }
+                      }}
+                      placeholder="Type your answer..."
+                      className="min-h-12 flex-1 rounded-xl border border-slate-300 bg-white px-4 text-base"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={submitting || !answer.trim()}
+                    onClick={() => void submitAnswer(answer, "text")}
+                    className="min-h-12 rounded-xl bg-indigo-600 px-6 text-base font-bold text-white hover:bg-indigo-700 disabled:bg-slate-400"
                   >
-                    {coachSource === "gemini"
-                      ? "Gemini AI Coach"
-                      : coachSource === "fallback"
-                        ? "Offline Fallback"
-                        : "Quick Hint"}
-                  </span>
+                    {submitting ? "Checking..." : "Submit"}
+                  </button>
+                  {activeCard.track === "A" && !isBossAttempt && (
+                    <button
+                      type="button"
+                      disabled={submitting || hintCount >= 2}
+                      onClick={() => void requestHint()}
+                      className="min-h-12 rounded-xl border border-purple-300 bg-purple-50 px-4 text-sm font-bold text-purple-800 hover:bg-purple-100 disabled:opacity-50"
+                    >
+                      Hint ({2 - hintCount} left)
+                    </button>
+                  )}
+                </div>
+
+                {!isTapOnlyWidget && (
+                  <PushToTalkInput
+                    nodeId={activeCard.node.id}
+                    onSend={(text, mode) => {
+                      setAnswer(text);
+                      void submitAnswer(text, mode);
+                    }}
+                  />
                 )}
-                <ReadAloudButton text={feedback} label="Listen" />
+              </>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-base font-bold text-emerald-900">
+                    {bossDefeated
+                      ? `🏆 ${theme.bossTitle} Defeated!`
+                      : isBossAttempt
+                        ? `Shield Broken! ${bossShields} left.`
+                        : (feedback ?? "Solved!")}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    {lastXpEarned > 0 && (
+                      <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
+                        +{lastXpEarned} XP
+                      </span>
+                    )}
+                    {nodeProgress && !isBossAttempt && (
+                      <span className="rounded-full bg-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+                        {nodeProgress.status === "mastered"
+                          ? "Mastered!"
+                          : nodeProgress.boss_ready
+                            ? "Boss Stage Ready!"
+                            : `Streak ${nodeProgress.streak}/3`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {rubricResult && <RubricChecklist rubric={rubricResult} />}
+
+                {newlyUnlocked.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    Unlocked on Quest Map:{" "}
+                    <strong>{newlyUnlocked.map((n) => n.title).join(", ")}</strong>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-3">
+                  {isBossAttempt && !bossDefeated ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void loadCard(activeCard.node.id, true, activeCard.card_seed, false)
+                      }
+                      className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700"
+                    >
+                      Next Boss Hit ({bossShields} left) →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void loadCard(
+                          activeCard.node.id,
+                          Boolean(nodeProgress?.boss_ready) && !bossDefeated,
+                          activeCard.card_seed,
+                          true,
+                        )
+                      }
+                      className="min-h-12 rounded-xl bg-emerald-600 px-6 text-base font-bold text-white hover:bg-emerald-700"
+                    >
+                      {nodeProgress?.boss_ready && !bossDefeated
+                        ? "⚔️ Challenge Boss Stage →"
+                        : "Next Problem →"}
+                    </button>
+                  )}
+                  {newlyUnlocked.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void loadCard(newlyUnlocked[0].id, false)}
+                      className="min-h-12 rounded-xl border border-indigo-300 bg-white px-5 text-base font-bold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      Try {newlyUnlocked[0].title}
+                    </button>
+                  )}
+                </div>
               </div>
-              {rubricResult && <RubricChecklist rubric={rubricResult} />}
-              <p>{feedback}</p>
-              {stepDownNodeId && (
-                <button
-                  type="button"
-                  onClick={() => void loadCard(stepDownNodeId, false)}
-                  className="rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-200"
-                >
-                  Practice prerequisite step first →
-                </button>
-              )}
-            </div>
-          )}
-        </section>
+            )}
+
+            {!solved && !walkthrough && feedback && (
+              <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 text-sm font-medium text-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-block rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                    {bossBlocked ? "Boss Shield Held" : "Coach Tip"}
+                  </span>
+                  <ReadAloudButton text={feedback} label="Listen" />
+                </div>
+                {rubricResult && <RubricChecklist rubric={rubricResult} />}
+                <p>{feedback}</p>
+                <div className="flex flex-wrap gap-2">
+                  {bossBlocked && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void loadCard(activeCard.node.id, false, activeCard.card_seed, true)
+                      }
+                      className="min-h-11 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      Practice One More Card →
+                    </button>
+                  )}
+                  {stepDownNodeId && (
+                    <button
+                      type="button"
+                      onClick={() => void loadCard(stepDownNodeId, false)}
+                      className="min-h-11 rounded-xl bg-amber-100 px-4 text-xs font-bold text-amber-900 hover:bg-amber-200"
+                    >
+                      Practice prerequisite step first →
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        )
       )}
     </main>
   );

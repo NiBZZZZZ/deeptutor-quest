@@ -4,17 +4,70 @@ import skillGraphData from "@/curriculum/skill-graph.json";
 import { getCurrentMonthUtc, getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
 import { listChildProfiles, loadChildProgressMap } from "@/lib/progress-db";
-import type { ChildProfile, SkillNode } from "@/lib/types";
+import type { ChildProfile, ErrorCode, SkillNode } from "@/lib/types";
 
-const NODE_TITLE_MAP = new Map(
-  (skillGraphData as SkillNode[]).map((n) => [n.id, n.title]),
-);
+const NODES = skillGraphData as SkillNode[];
+const NODE_TITLE_MAP = new Map(NODES.map((n) => [n.id, n.title]));
+
+const ERROR_LABELS: Record<ErrorCode, string> = {
+  arithmetic_slip: "Calculation slip",
+  place_value: "Tens & ones place value",
+  sign_error: "Mixed up add vs. subtract",
+  fraction_unreduced: "Fraction not simplified",
+  fraction_equiv: "Fraction mismatch",
+  remainder_invalid: "Leftover larger than divisor",
+  logic_contradiction: "Clue mismatch",
+  logic_missing_constraint: "Missed a logic rule",
+  missing_claim: "Missing main claim",
+  weak_reason: "Reason needs a clearer link",
+  missing_evidence: "Missing clue from the story",
+};
+
+function getErrorLabel(code: string): string {
+  return (ERROR_LABELS as Record<string, string>)[code] ?? code.replace(/_/g, " ");
+}
+
+function getLocalDateString(tz: string, date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function buildOfflinePrompt(params: {
+  childName: string;
+  recentSkill: string | null;
+  topErrorLabel: string | null;
+  gapTitle: string | null;
+}): string {
+  const { childName, recentSkill, topErrorLabel, gapTitle } = params;
+  if (recentSkill && topErrorLabel) {
+    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight and share how they spotted any ${topErrorLabel.toLowerCase()}.`;
+  }
+  if (recentSkill && gapTitle) {
+    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight, and try a quick warm-up on '${gapTitle}' together.`;
+  }
+  if (recentSkill) {
+    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight and explain how they checked each step.`;
+  }
+  if (topErrorLabel) {
+    return `Ask ${childName} to share a tricky problem they tried today and talk through one way to catch a ${topErrorLabel.toLowerCase()}.`;
+  }
+  if (gapTitle) {
+    return `Try one quick everyday example of '${gapTitle}' tonight and ask ${childName} to explain how they solved it.`;
+  }
+  return `Ask ${childName} which quest looks most exciting to try next and what they want to solve first.`;
+}
 
 export async function GET(req: NextRequest) {
   try {
     await requireParent();
     const monthUtc = getCurrentMonthUtc();
     const requestedChildId = req.nextUrl.searchParams.get("child_id");
+    const tz = process.env.FAMILY_TIMEZONE ?? "America/New_York";
+    const todayLocal = getLocalDateString(tz);
 
     if (isDevMemoryMode()) {
       const store = getDevStore();
@@ -27,15 +80,37 @@ export async function GET(req: NextRequest) {
         placement_completed: true,
       };
       const errorCounts = new Map<string, number>();
+      const weekCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      let todayTurns = 0;
+      let weekTurns = 0;
+      let weekCorrect = 0;
+
       for (const turn of store.turns) {
         if (turn.error_code) {
           errorCounts.set(turn.error_code, (errorCounts.get(turn.error_code) ?? 0) + 1);
         }
+        const turnDate = new Date(turn.created_at);
+        if (!Number.isNaN(turnDate.getTime())) {
+          if (getLocalDateString(tz, turnDate) === todayLocal) {
+            todayTurns += 1;
+          }
+          if (turnDate.getTime() >= weekCutoffMs) {
+            weekTurns += 1;
+            if (turn.correct === true) {
+              weekCorrect += 1;
+            }
+          }
+        }
       }
+
       const topErrors = Array.from(errorCounts.entries())
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 2)
-        .map(([error_code, cnt]) => ({ error_code, cnt }));
+        .slice(0, 3)
+        .map(([error_code, cnt]) => ({
+          error_code,
+          label: getErrorLabel(error_code),
+          cnt,
+        }));
 
       const skillsProgress = Array.from(store.progress.entries()).map(
         ([node_id, state]) => ({
@@ -53,7 +128,17 @@ export async function GET(req: NextRequest) {
       );
 
       const prerequisiteGaps = skillsProgress.filter((s) => s.gap_flag);
+      const masteredCount = skillsProgress.filter((s) => s.status === "mastered").length;
       const totalCents = store.llmCents + store.rubricCents;
+
+      const sessionTurns = store.turns.filter((t) => t.session_id === store.sessionId);
+      const devSkillsPracticed = Array.from(
+        new Set(
+          sessionTurns.map((t) => NODE_TITLE_MAP.get(t.node_id) ?? t.node_id),
+        ),
+      );
+      const recentSkill =
+        devSkillsPracticed[0] ?? skillsProgress[0]?.title ?? null;
 
       return NextResponse.json({
         month_utc: monthUtc,
@@ -77,6 +162,13 @@ export async function GET(req: NextRequest) {
         prerequisite_gaps: prerequisiteGaps,
         top_errors: topErrors,
         turns_count: store.turns.length,
+        today_minutes: Math.round(store.activeSeconds / 60),
+        today_turns: todayTurns,
+        week_turns: weekTurns,
+        week_accuracy_pct:
+          weekTurns > 0 ? Math.round((weekCorrect / weekTurns) * 100) : null,
+        mastered_count: masteredCount,
+        total_nodes: NODES.length,
         recent_sessions: [
           {
             id: store.sessionId,
@@ -84,10 +176,16 @@ export async function GET(req: NextRequest) {
             arc_phase: "warmup",
             active_seconds: store.activeSeconds,
             status: "active",
+            turns_count: sessionTurns.length,
+            skills_practiced: devSkillsPracticed,
           },
         ],
-        offline_prompt:
-          "Ask him to explain one clue from today's puzzle and name a second way to check the answer.",
+        offline_prompt: buildOfflinePrompt({
+          childName: devChild.display_name,
+          recentSkill,
+          topErrorLabel: topErrors[0]?.label ?? null,
+          gapTitle: prerequisiteGaps[0]?.title ?? null,
+        }),
         dev_memory_mode: true,
       });
     }
@@ -97,38 +195,71 @@ export async function GET(req: NextRequest) {
     const selectedChild =
       children.find((c) => c.id === requestedChildId) ?? children[0];
 
-    const [spendRes, progressMap, errorRes, sessionRes, turnsRes] = await Promise.all([
-      pool.query(
-        `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
-                llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents, alert_80_sent_at
-         FROM monthly_spend_rollups WHERE month_utc = $1`,
-        [monthUtc],
-      ),
-      loadChildProgressMap(pool, selectedChild.id),
-      pool.query(
-        `SELECT t.error_code, COUNT(*)::int AS cnt
-         FROM transcript_turns t
-         JOIN sessions s ON s.id = t.session_id
-         WHERE s.child_id = $1 AND t.error_code IS NOT NULL
-         GROUP BY t.error_code
-         ORDER BY cnt DESC LIMIT 2`,
-        [selectedChild.id],
-      ),
-      pool.query(
-        `SELECT id, started_at, arc_phase, active_seconds, status
-         FROM sessions
-         WHERE child_id = $1
-         ORDER BY started_at DESC LIMIT 5`,
-        [selectedChild.id],
-      ),
-      pool.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt
-         FROM transcript_turns t
-         JOIN sessions s ON s.id = t.session_id
-         WHERE s.child_id = $1`,
-        [selectedChild.id],
-      ),
-    ]);
+    const [spendRes, progressMap, errorRes, sessionRes, pulseRes, dailyCapRes] =
+      await Promise.all([
+        pool.query(
+          `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
+                  llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents, alert_80_sent_at
+           FROM monthly_spend_rollups WHERE month_utc = $1`,
+          [monthUtc],
+        ),
+        loadChildProgressMap(pool, selectedChild.id),
+        pool.query<{ error_code: string; cnt: number }>(
+          `SELECT t.error_code, COUNT(*)::int AS cnt
+           FROM transcript_turns t
+           JOIN sessions s ON s.id = t.session_id
+           WHERE s.child_id = $1 AND t.error_code IS NOT NULL
+           GROUP BY t.error_code
+           ORDER BY cnt DESC LIMIT 3`,
+          [selectedChild.id],
+        ),
+        pool.query<{
+          id: string;
+          started_at: string;
+          arc_phase: string;
+          active_seconds: number;
+          status: string;
+          turns_count: number;
+          node_ids: string[];
+        }>(
+          `SELECT s.id,
+                  s.started_at,
+                  s.arc_phase,
+                  s.active_seconds,
+                  s.status,
+                  COUNT(t.id)::int AS turns_count,
+                  COALESCE(ARRAY_AGG(DISTINCT t.node_id) FILTER (WHERE t.node_id IS NOT NULL), ARRAY[]::text[]) AS node_ids
+           FROM sessions s
+           LEFT JOIN transcript_turns t ON t.session_id = s.id
+           WHERE s.child_id = $1
+           GROUP BY s.id
+           ORDER BY s.started_at DESC
+           LIMIT 5`,
+          [selectedChild.id],
+        ),
+        pool.query<{
+          total_turns: number;
+          today_turns: number;
+          week_turns: number;
+          week_correct: number;
+        }>(
+          `SELECT
+             COUNT(*)::int AS total_turns,
+             COUNT(*) FILTER (WHERE (t.created_at AT TIME ZONE $2)::date = $3::date)::int AS today_turns,
+             COUNT(*) FILTER (WHERE t.created_at >= now() - interval '7 days')::int AS week_turns,
+             COUNT(*) FILTER (WHERE t.created_at >= now() - interval '7 days' AND t.response_cache->>'correct' = 'true')::int AS week_correct
+           FROM transcript_turns t
+           JOIN sessions s ON s.id = t.session_id
+           WHERE s.child_id = $1`,
+          [selectedChild.id, tz, todayLocal],
+        ),
+        pool.query<{ used_seconds: number }>(
+          `SELECT used_seconds
+           FROM daily_caps
+           WHERE child_id = $1 AND date_local = $2`,
+          [selectedChild.id, todayLocal],
+        ),
+      ]);
 
     const skillsProgress = Array.from(progressMap.entries()).map(
       ([node_id, state]) => ({
@@ -145,6 +276,37 @@ export async function GET(req: NextRequest) {
       }),
     );
     const prerequisiteGaps = skillsProgress.filter((s) => s.gap_flag);
+    const masteredCount = skillsProgress.filter((s) => s.status === "mastered").length;
+
+    const topErrors = errorRes.rows.map((row) => ({
+      error_code: row.error_code,
+      label: getErrorLabel(row.error_code),
+      cnt: row.cnt,
+    }));
+
+    const recentSessions = sessionRes.rows.map((row) => ({
+      id: row.id,
+      started_at: row.started_at,
+      arc_phase: row.arc_phase,
+      active_seconds: row.active_seconds,
+      status: row.status,
+      turns_count: row.turns_count,
+      skills_practiced: (row.node_ids ?? []).map(
+        (nid) => NODE_TITLE_MAP.get(nid) ?? nid,
+      ),
+    }));
+
+    const pulseRow = pulseRes.rows[0] ?? {
+      total_turns: 0,
+      today_turns: 0,
+      week_turns: 0,
+      week_correct: 0,
+    };
+    const todayMinutes = Math.round((dailyCapRes.rows[0]?.used_seconds ?? 0) / 60);
+    const weekAccuracyPct =
+      pulseRow.week_turns > 0
+        ? Math.round((pulseRow.week_correct / pulseRow.week_turns) * 100)
+        : null;
 
     const spend = spendRes.rows[0] ?? {
       llm_cents: 0,
@@ -159,20 +321,35 @@ export async function GET(req: NextRequest) {
       alert_80_sent_at: null,
     };
 
+    const recentSkill =
+      recentSessions.find((s) => s.skills_practiced.length > 0)?.skills_practiced[0] ??
+      skillsProgress[0]?.title ??
+      null;
+
     return NextResponse.json({
       month_utc: monthUtc,
       child_id: selectedChild.id,
       child_profile: selectedChild,
       children,
-      turns_count: turnsRes.rows[0]?.cnt ?? 0,
+      turns_count: pulseRow.total_turns,
+      today_minutes: todayMinutes,
+      today_turns: pulseRow.today_turns,
+      week_turns: pulseRow.week_turns,
+      week_accuracy_pct: weekAccuracyPct,
+      mastered_count: masteredCount,
+      total_nodes: NODES.length,
       spend,
       alert_80_banner: Boolean(spend.alert_80_sent_at),
       skills_progress: skillsProgress,
       prerequisite_gaps: prerequisiteGaps,
-      top_errors: errorRes.rows,
-      recent_sessions: sessionRes.rows,
-      offline_prompt:
-        "Ask him to explain one clue from today's puzzle and name a second way to check the answer.",
+      top_errors: topErrors,
+      recent_sessions: recentSessions,
+      offline_prompt: buildOfflinePrompt({
+        childName: selectedChild.display_name,
+        recentSkill,
+        topErrorLabel: topErrors[0]?.label ?? null,
+        gapTitle: prerequisiteGaps[0]?.title ?? null,
+      }),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";

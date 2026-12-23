@@ -44,6 +44,125 @@ export function RealWorldWidget({ widget }: { widget: RealWorldPayload }) {
   if (widget.variant === "time") {
     const startTime = widget.start_time ?? "--:--";
     const duration = widget.duration_minutes ?? 0;
+    const isDurationUnknown =
+      widget.unknown_slot === "duration" ||
+      (!widget.unknown_slot &&
+        Boolean(widget.end_time) &&
+        widget.duration_minutes === undefined);
+    const isRemainingUnknown =
+      !isDurationUnknown &&
+      (widget.unknown_slot === "remaining" ||
+        (!widget.unknown_slot && Boolean(widget.target_time)));
+
+    if (isDurationUnknown) {
+      const endTime = widget.end_time ?? "--:--";
+      return (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <h3 className="text-center text-sm font-extrabold text-slate-900">
+            {widget.title}
+          </h3>
+          <div
+            className="flex flex-wrap items-center justify-center gap-2 sm:flex-nowrap sm:gap-3"
+            role="img"
+            aria-label={`Timeline starting at ${startTime}, unknown duration in minutes, finishing at ${endTime}`}
+          >
+            <div className="flex min-w-[5.5rem] flex-col items-center rounded-xl border-2 border-indigo-200 bg-indigo-50 px-3 py-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-500">
+                Start
+              </span>
+              <span className="mt-0.5 text-base font-extrabold tabular-nums text-indigo-900">
+                {startTime}
+              </span>
+            </div>
+
+            <div className="flex flex-1 flex-col items-center px-1">
+              <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-bold tabular-nums text-amber-800">
+                +? min
+              </span>
+              <div className="mt-1 flex w-full min-w-[3.5rem] items-center">
+                <div className="h-0.5 flex-1 bg-slate-300" />
+                <span aria-hidden="true" className="-ml-1 text-sm font-bold text-slate-400">
+                  →
+                </span>
+              </div>
+            </div>
+
+            <div className="flex min-w-[5.5rem] flex-col items-center rounded-xl border-2 border-emerald-200 bg-emerald-50 px-3 py-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-600">
+                Finish
+              </span>
+              <span className="mt-0.5 text-base font-extrabold tabular-nums text-emerald-900">
+                {endTime}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (isRemainingUnknown) {
+      const targetTime = widget.target_time ?? "--:--";
+      return (
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex flex-col items-center gap-1.5">
+            <h3 className="text-center text-sm font-extrabold text-slate-900">
+              {widget.title}
+            </h3>
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-0.5 text-xs font-bold text-amber-900">
+              How many minutes left?
+            </span>
+          </div>
+          <div
+            className="flex flex-wrap items-center justify-center gap-2 sm:flex-nowrap sm:gap-2.5"
+            role="img"
+            aria-label={`Timeline starting at ${startTime}, adding ${duration} minutes, with unknown minutes remaining until target time ${targetTime}`}
+          >
+            <div className="flex min-w-[5.25rem] flex-col items-center rounded-xl border-2 border-indigo-200 bg-indigo-50 px-3 py-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-500">
+                Start
+              </span>
+              <span className="mt-0.5 text-base font-extrabold tabular-nums text-indigo-900">
+                {startTime}
+              </span>
+            </div>
+
+            <div className="flex flex-1 flex-col items-center px-1">
+              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold tabular-nums text-emerald-800">
+                +{duration} min
+              </span>
+              <div className="mt-1 flex w-full min-w-[2.5rem] items-center">
+                <div className="h-0.5 flex-1 bg-slate-300" />
+                <span aria-hidden="true" className="-ml-1 text-sm font-bold text-slate-400">
+                  →
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-1 flex-col items-center px-1">
+              <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-bold tabular-nums text-amber-800">
+                +? min
+              </span>
+              <div className="mt-1 flex w-full min-w-[2.5rem] items-center">
+                <div className="h-0.5 flex-1 border-t-2 border-dashed border-amber-400" />
+                <span aria-hidden="true" className="-ml-1 text-sm font-bold text-amber-500">
+                  →
+                </span>
+              </div>
+            </div>
+
+            <div className="flex min-w-[5.25rem] flex-col items-center rounded-xl border-2 border-amber-300 bg-amber-50 px-3 py-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wide text-amber-600">
+                Target
+              </span>
+              <span className="mt-0.5 text-base font-extrabold tabular-nums text-amber-900">
+                {targetTime}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
         <h3 className="text-center text-sm font-extrabold text-slate-900">

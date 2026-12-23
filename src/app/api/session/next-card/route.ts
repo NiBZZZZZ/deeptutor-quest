@@ -21,19 +21,27 @@ export async function GET(req: NextRequest) {
     await requirePairedChild();
     const requestedNodeId = req.nextUrl.searchParams.get("node_id");
     const prevSeed = req.nextUrl.searchParams.get("prev_seed") ?? undefined;
+    const tierParam = req.nextUrl.searchParams.get("tier");
+    const isBoss = req.nextUrl.searchParams.get("boss") === "true";
+    const tier: 1 | 2 | 3 =
+      tierParam === "1" || tierParam === "2" || tierParam === "3"
+        ? (Number(tierParam) as 1 | 2 | 3)
+        : isBoss
+          ? 2
+          : 1;
     const node =
       NODES.find((n) => n.id === requestedNodeId) ??
       NODES.find((n) => n.prerequisite_ids.length === 0) ??
       NODES[0];
 
-    const seed = `${node.id}:${Date.now()}`;
+    const seed = `${node.id}:t${tier}:${Date.now()}`;
 
     if (node.track === "A") {
       const gen = TRACK_A_GENERATORS[node.id];
       if (!gen) {
         return NextResponse.json({ error: "Generator not found" }, { status: 404 });
       }
-      const generated = gen(seed);
+      const generated = gen(seed, tier);
       return NextResponse.json({
         track: "A",
         node,
@@ -45,11 +53,13 @@ export async function GET(req: NextRequest) {
     }
 
     const card = getTrackBCard(node.id, seed, prevSeed);
+    const { correct_sentence_index: _hidden, ...publicCard } = card;
+    void _hidden;
     return NextResponse.json({
       track: "B",
       node,
       card_seed: card.card_seed,
-      card,
+      card: publicCard,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";

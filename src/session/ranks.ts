@@ -1,7 +1,11 @@
+import { THEMES } from "@/curriculum/themes";
+import type { ThemeId } from "@/lib/types";
+
 export const XP_FIRST_TRY = 10;
 export const XP_ASSISTED = 5;
 export const XP_BOSS_DEFEAT = 30;
 export const XP_PLACEMENT = 20;
+const PRESTIGE_STEP = 150;
 
 export interface RankTier {
   level: number;
@@ -18,7 +22,10 @@ export const RANKS: RankTier[] = [
   { level: 6, title: "Grandmaster", minXp: 500 },
 ];
 
-export function getRankForXp(xp: number): {
+export function getRankForXp(
+  xp: number,
+  themeId?: ThemeId,
+): {
   level: number;
   title: string;
   xp: number;
@@ -26,6 +33,7 @@ export function getRankForXp(xp: number): {
   progressPct: number;
 } {
   const safeXp = Math.max(0, Math.floor(xp));
+  const themeTitles = themeId ? THEMES[themeId]?.rankTitles : undefined;
   let currentIdx = 0;
 
   for (let i = 0; i < RANKS.length; i += 1) {
@@ -34,16 +42,25 @@ export function getRankForXp(xp: number): {
     }
   }
 
+  const baseTitle = themeTitles?.[currentIdx] ?? RANKS[currentIdx].title;
   const current = RANKS[currentIdx];
   const next = RANKS[currentIdx + 1] ?? null;
 
   if (!next) {
+    const prestige = Math.floor((safeXp - current.minXp) / PRESTIGE_STEP);
+    const tierStart = current.minXp + prestige * PRESTIGE_STEP;
+    const nextLevelXp = tierStart + PRESTIGE_STEP;
+    const progressPct = Math.min(
+      100,
+      Math.max(0, Math.round(((safeXp - tierStart) / PRESTIGE_STEP) * 100)),
+    );
+
     return {
-      level: current.level,
-      title: current.title,
+      level: current.level + prestige,
+      title: prestige > 0 ? `${baseTitle} ★${prestige}` : baseTitle,
       xp: safeXp,
-      nextLevelXp: null,
-      progressPct: 100,
+      nextLevelXp,
+      progressPct,
     };
   }
 
@@ -53,7 +70,7 @@ export function getRankForXp(xp: number): {
 
   return {
     level: current.level,
-    title: current.title,
+    title: baseTitle,
     xp: safeXp,
     nextLevelXp: next.minXp,
     progressPct,

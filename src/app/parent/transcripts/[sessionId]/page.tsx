@@ -2,13 +2,33 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import skillGraphData from "@/curriculum/skill-graph.json";
-import type { SkillNode } from "@/lib/types";
+import type { ErrorCode, SkillNode } from "@/lib/types";
 
 const NODE_TITLE_MAP = new Map(
   (skillGraphData as SkillNode[]).map((n) => [n.id, n.title]),
 );
+
+const ERROR_LABELS: Record<ErrorCode, string> = {
+  arithmetic_slip: "Calculation slip",
+  place_value: "Tens & ones place value",
+  sign_error: "Mixed up add vs. subtract",
+  fraction_unreduced: "Fraction not simplified",
+  fraction_equiv: "Fraction mismatch",
+  remainder_invalid: "Leftover larger than divisor",
+  logic_contradiction: "Clue mismatch",
+  logic_missing_constraint: "Missed a logic rule",
+  missing_claim: "Missing main claim",
+  weak_reason: "Reason needs a clearer link",
+  missing_evidence: "Missing clue from the story",
+};
+
+function getErrorLabel(code: string): string {
+  return (ERROR_LABELS as Record<string, string>)[code] ?? code.replace(/_/g, " ");
+}
+
+type TranscriptFilter = "all" | "needs_help";
 
 interface TurnRow {
   id: string;
@@ -31,6 +51,7 @@ export default function TranscriptDrillDownPage() {
   const sessionId = params.sessionId;
   const [turns, setTurns] = useState<TurnRow[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [filter, setFilter] = useState<TranscriptFilter>("all");
 
   useEffect(() => {
     if (!sessionId) return;
@@ -43,12 +64,35 @@ export default function TranscriptDrillDownPage() {
       .catch(() => setLoaded(true));
   }, [sessionId]);
 
+  const needsHelpTurns = useMemo(
+    () => turns.filter((t) => t.correct === false || Boolean(t.error_code)),
+    [turns],
+  );
+
+  const visibleTurns = filter === "needs_help" ? needsHelpTurns : turns;
+
+  const sessionDateLabel = useMemo(() => {
+    const first = turns[0]?.created_at;
+    if (!first) return null;
+    const d = new Date(first);
+    if (Number.isNaN(d.getTime())) return null;
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(d);
+  }, [turns]);
+
   return (
     <main className="mx-auto max-w-3xl space-y-4 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">
-          Session Transcript: {sessionId}
-        </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Session Transcript</h1>
+          {sessionDateLabel && (
+            <p className="text-xs text-slate-500">{sessionDateLabel}</p>
+          )}
+        </div>
         <Link
           href="/parent"
           className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
@@ -56,6 +100,33 @@ export default function TranscriptDrillDownPage() {
           Back to Summary
         </Link>
       </div>
+
+      {loaded && turns.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setFilter("all")}
+            className={`rounded-full border px-4 py-1.5 text-xs font-bold transition ${
+              filter === "all"
+                ? "border-indigo-600 bg-indigo-600 text-white"
+                : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300"
+            }`}
+          >
+            All ({turns.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilter("needs_help")}
+            className={`rounded-full border px-4 py-1.5 text-xs font-bold transition ${
+              filter === "needs_help"
+                ? "border-rose-600 bg-rose-600 text-white"
+                : "border-slate-200 bg-white text-slate-700 hover:border-rose-300"
+            }`}
+          >
+            Missed / Needed Help ({needsHelpTurns.length})
+          </button>
+        </div>
+      )}
 
       {!loaded ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
@@ -65,9 +136,13 @@ export default function TranscriptDrillDownPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
           No answers recorded for this session yet.
         </div>
+      ) : visibleTurns.length === 0 ? (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-900">
+          No missed answers or slip-ups in this session!
+        </div>
       ) : (
         <ul className="space-y-2">
-          {turns.map((turn) => (
+          {visibleTurns.map((turn) => (
             <li
               key={turn.id}
               className="space-y-1.5 rounded-2xl border border-slate-200 bg-white p-4 text-sm"
@@ -76,7 +151,7 @@ export default function TranscriptDrillDownPage() {
                 <span className="font-bold text-slate-800">
                   {NODE_TITLE_MAP.get(turn.node_id) ?? turn.node_id}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {typeof turn.correct === "boolean" && (
                     <span
                       className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
@@ -88,10 +163,12 @@ export default function TranscriptDrillDownPage() {
                       {turn.correct ? "Pass" : "Try again"}
                     </span>
                   )}
-                  <span>
-                    {turn.input_mode}
-                    {turn.error_code ? ` · ${turn.error_code.replace(/_/g, " ")}` : ""}
-                  </span>
+                  {turn.error_code && (
+                    <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800">
+                      {getErrorLabel(turn.error_code)}
+                    </span>
+                  )}
+                  <span>{turn.input_mode}</span>
                 </div>
               </div>
               {turn.prompt && (

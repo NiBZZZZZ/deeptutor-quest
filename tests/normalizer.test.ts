@@ -4,34 +4,27 @@ import {
   normalizeFractionAnswer,
   normalizeNumericAnswer,
   normalizeRemainderAnswer,
-  parseNumberWord,
-  stripAllowedUnits,
 } from "@/eval/normalizer";
 
-describe("normalizer", () => {
-  it("strips allowed trailing units and leading $", () => {
-    expect(stripAllowedUnits("42 coins")).toBe("42");
-    expect(stripAllowedUnits("15 inches")).toBe("15");
-    expect(stripAllowedUnits("$12")).toBe("12");
-    expect(stripAllowedUnits("7 apples.")).toBe("7");
+describe("answer normalizer", () => {
+  it("strips allowed units, filler phrases, and normalizes number words up to 999", () => {
+    expect(normalizeNumericAnswer("15 inches")).toBe(15);
+    expect(normalizeNumericAnswer("35 minutes")).toBe(35);
+    expect(normalizeNumericAnswer("12 books")).toBe(12);
+    expect(normalizeNumericAnswer("the answer is 24")).toBe(24);
+    expect(normalizeNumericAnswer("forty-two")).toBe(42);
+    expect(normalizeNumericAnswer("two hundred thirty five")).toBe(235);
+    expect(normalizeNumericAnswer("$12")).toBe(12);
   });
 
-  it("parses English number words zero to one hundred", () => {
-    expect(parseNumberWord("zero")).toBe(0);
-    expect(parseNumberWord("nineteen")).toBe(19);
-    expect(parseNumberWord("forty-two")).toBe(42);
-    expect(parseNumberWord("one hundred")).toBe(100);
-    expect(normalizeNumericAnswer("twenty five coins")).toBe(25);
-  });
+  it("enforces per-card fraction reduction rules", () => {
+    expect(normalizeFractionAnswer("2/4")).toEqual({
+      numerator: 2,
+      denominator: 4,
+      isReduced: false,
+    });
 
-  it("handles fraction reduction rules", () => {
-    const unreduced = normalizeFractionAnswer("2/4");
-    expect(unreduced).toEqual({ numerator: 2, denominator: 4, isReduced: false });
-
-    const reduced = normalizeFractionAnswer("1/2");
-    expect(reduced).toEqual({ numerator: 1, denominator: 2, isReduced: true });
-
-    const strictVerdict = evaluateDeterministic({
+    const unreduced = evaluateDeterministic({
       submitted: "2/4",
       canonical: {
         kind: "fraction",
@@ -40,31 +33,42 @@ describe("normalizer", () => {
         denominator: 2,
         allow_unreduced: false,
       },
-      staticHints: {
-        fraction_unreduced: "Simplify it.",
-        default: "Try again.",
-      },
+      staticHints: { default: "Simplify.", fraction_unreduced: "Reduce it." },
     });
-    expect(strictVerdict.correct).toBe(false);
-    expect(strictVerdict.error_code).toBe("fraction_unreduced");
-
-    const lenientVerdict = evaluateDeterministic({
-      submitted: "2/4",
-      canonical: {
-        kind: "fraction",
-        value: "1/2",
-        numerator: 1,
-        denominator: 2,
-        allow_unreduced: true,
-      },
-      staticHints: { default: "Try again." },
-    });
-    expect(lenientVerdict.correct).toBe(true);
+    expect(unreduced.correct).toBe(false);
+    expect(unreduced.error_code).toBe("fraction_unreduced");
   });
 
-  it("parses remainder answers", () => {
-    expect(normalizeRemainderAnswer("3 R 2")).toEqual({ quotient: 3, remainder: 2 });
-    expect(normalizeRemainderAnswer("4 rem 1")).toEqual({ quotient: 4, remainder: 1 });
-    expect(normalizeRemainderAnswer("bad input")).toBeNull();
+  it("parses and validates remainder formats against divisor", () => {
+    expect(normalizeRemainderAnswer("3 r 2")).toEqual({ quotient: 3, remainder: 2 });
+    const invalid = evaluateDeterministic({
+      submitted: "2 R 5",
+      canonical: {
+        kind: "remainder",
+        value: "3 R 1",
+        quotient: 3,
+        remainder: 1,
+        divisor: 4,
+      },
+      staticHints: { default: "Check leftovers." },
+    });
+    expect(invalid.correct).toBe(false);
+    expect(invalid.error_code).toBe("remainder_invalid");
+  });
+
+  it("detects sign_error and place_value mistakes", () => {
+    const signErr = evaluateDeterministic({
+      submitted: "23",
+      canonical: { kind: "number", value: "13", sign_distractor: 23 },
+      staticHints: { default: "Check sign." },
+    });
+    expect(signErr.error_code).toBe("sign_error");
+
+    const pvErr = evaluateDeterministic({
+      submitted: "24",
+      canonical: { kind: "number", value: "14" },
+      staticHints: { default: "Check tens." },
+    });
+    expect(pvErr.error_code).toBe("place_value");
   });
 });

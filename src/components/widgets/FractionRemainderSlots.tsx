@@ -11,9 +11,11 @@ type FractionRemainderPayload = Extract<
 export function FractionRemainderSlots({
   widget,
   onChangeValue,
+  onSubmit,
 }: {
   widget: FractionRemainderPayload;
   onChangeValue: (formatted: string) => void;
+  onSubmit?: () => void;
 }) {
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
@@ -21,14 +23,23 @@ export function FractionRemainderSlots({
   function update(nextFirst: string, nextSecond: string) {
     setFirst(nextFirst);
     setSecond(nextSecond);
-    if (!nextFirst && !nextSecond) {
+    const a = nextFirst.trim();
+    const b = nextSecond.trim();
+    if (!a || !b) {
       onChangeValue("");
       return;
     }
     if (widget.mode === "fraction") {
-      onChangeValue(`${nextFirst}/${nextSecond}`);
+      onChangeValue(`${a}/${b}`);
     } else {
-      onChangeValue(`${nextFirst} R ${nextSecond}`);
+      onChangeValue(`${a} R ${b}`);
+    }
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && first.trim() && second.trim()) {
+      e.preventDefault();
+      onSubmit?.();
     }
   }
 
@@ -70,7 +81,8 @@ export function FractionRemainderSlots({
             placeholder="top"
             value={first}
             onChange={(e) => update(e.target.value, second)}
-            className="h-12 w-28 rounded-lg border border-slate-300 bg-white text-center text-lg font-bold"
+            onKeyDown={handleKeyDown}
+            className="h-12 w-28 rounded-lg border border-slate-300 bg-white text-center text-base font-bold"
           />
           <div className="h-1 w-28 rounded bg-slate-800" />
           <input
@@ -80,7 +92,8 @@ export function FractionRemainderSlots({
             placeholder="bottom"
             value={second}
             onChange={(e) => update(first, e.target.value)}
-            className="h-12 w-28 rounded-lg border border-slate-300 bg-white text-center text-lg font-bold"
+            onKeyDown={handleKeyDown}
+            className="h-12 w-28 rounded-lg border border-slate-300 bg-white text-center text-base font-bold"
           />
         </div>
       ) : (
@@ -92,7 +105,8 @@ export function FractionRemainderSlots({
             placeholder="crates"
             value={first}
             onChange={(e) => update(e.target.value, second)}
-            className="h-12 w-24 rounded-lg border border-slate-300 bg-white text-center text-lg font-bold"
+            onKeyDown={handleKeyDown}
+            className="h-12 w-24 rounded-lg border border-slate-300 bg-white text-center text-base font-bold"
           />
           <span className="text-lg font-bold text-slate-700">R</span>
           <input
@@ -102,7 +116,8 @@ export function FractionRemainderSlots({
             placeholder="leftover"
             value={second}
             onChange={(e) => update(first, e.target.value)}
-            className="h-12 w-24 rounded-lg border border-slate-300 bg-white text-center text-lg font-bold"
+            onKeyDown={handleKeyDown}
+            className="h-12 w-24 rounded-lg border border-slate-300 bg-white text-center text-base font-bold"
           />
         </div>
       )}

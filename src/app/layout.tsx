@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Adaptive 2nd-Grade Tutor",
-  description: "Child-safe adaptive tutoring across Math, Logic, Reading, and Rhetoric.",
+  title: "DeepTutor Quest",
+  description:
+    "Adaptive mastery tutor for curious kids across Math, Logic, Science, Engineering & Rhetoric.",
 };
 
 export default function RootLayout({

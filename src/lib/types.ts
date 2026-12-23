@@ -79,6 +79,7 @@ export type WidgetPayload =
       prompt: string;
       hidden_segment_index?: number;
       hide_max_label?: boolean;
+      sequence_labels?: string[];
     }
   | {
       kind: "logic_grid";
@@ -115,7 +116,10 @@ export type WidgetPayload =
       items?: Array<{ label: string; value: string }>;
       chart_bars?: Array<{ label: string; value: number; color?: string }>;
       start_time?: string;
+      end_time?: string;
+      target_time?: string;
       duration_minutes?: number;
+      unknown_slot?: "duration" | "end" | "remaining";
       prompt: string;
     };
 
@@ -126,6 +130,8 @@ export interface CanonicalAnswer {
   denominator?: number;
   quotient?: number;
   remainder?: number;
+  divisor?: number;
+  sign_distractor?: number;
   allow_unreduced?: boolean;
   unit?: string;
 }
@@ -150,6 +156,7 @@ export interface TrackBCard {
   sentences: string[];
   prompt: string;
   correct_sentence_index?: number;
+  why_clue?: string;
   vocab_hints: string[];
 }
 

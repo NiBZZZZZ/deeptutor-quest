@@ -21,7 +21,7 @@ export function evaluateDeterministic(params: {
 
   if (canonical.kind === "number") {
     const expected = Number(canonical.value);
-    const actual = normalizeNumericAnswer(submitted);
+    const actual = normalizeNumericAnswer(submitted, canonical.unit);
     if (actual !== null && actual === expected) {
       return {
         correct: true,
@@ -31,7 +31,14 @@ export function evaluateDeterministic(params: {
       };
     }
     const errorCode: ErrorCode =
-      actual !== null && actual === -expected ? "sign_error" : "arithmetic_slip";
+      actual !== null &&
+      (actual === -expected ||
+        (canonical.sign_distractor !== undefined &&
+          actual === canonical.sign_distractor))
+        ? "sign_error"
+        : actual !== null && Math.abs(actual - expected) === 10
+          ? "place_value"
+          : "arithmetic_slip";
     return {
       correct: false,
       error_code: errorCode,
@@ -84,7 +91,9 @@ export function evaluateDeterministic(params: {
       };
     }
     const errorCode: ErrorCode =
-      parsed && parsed.remainder >= expQ && parsed.remainder !== expR
+      parsed &&
+      canonical.divisor !== undefined &&
+      parsed.remainder >= canonical.divisor
         ? "remainder_invalid"
         : "arithmetic_slip";
     return {

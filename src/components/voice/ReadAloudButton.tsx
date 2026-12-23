@@ -95,7 +95,7 @@ export function ReadAloudButton({
       <button
         type="button"
         onClick={handleToggle}
-        className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
         <span aria-hidden="true">{speaking ? "⏹" : "🔊"}</span>
         {speaking ? "Stop" : label}
@@ -104,7 +104,7 @@ export function ReadAloudButton({
         type="button"
         onClick={handleSpeedToggle}
         aria-label={`Reading speed ${rate}x. Click to switch to ${rate === 1 ? "0.8x" : "1x"}`}
-        className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-bold tabular-nums text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold tabular-nums text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
         {rate === 1 ? "1x" : "0.8x"}
       </button>

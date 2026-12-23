@@ -15,14 +15,15 @@ const ALL_GENERATORS = {
   ...ROBOT_GENERATORS,
 };
 
-describe("Track A generators property tests (500 seeds each)", () => {
+describe("Track A generators property tests (500 seeds across Tiers 1-3)", () => {
   for (const [nodeId, generator] of Object.entries(ALL_GENERATORS)) {
-    it(`${nodeId}: produces valid, solvable outputs across 500 seeds`, () => {
+    it(`${nodeId}: produces valid, solvable outputs with walkthrough steps`, () => {
       const uniqueAnswers = new Set<string>();
       const uniquePrompts = new Set<string>();
       for (let i = 0; i < 500; i += 1) {
-        const seed = `${nodeId}:seed:${i}`;
-        const out = generator(seed);
+        const tier = ((i % 3) + 1) as 1 | 2 | 3;
+        const seed = `${nodeId}:t${tier}:seed:${i}`;
+        const out = generator(seed, tier);
         uniqueAnswers.add(out.answer.value);
         uniquePrompts.add(out.prompt);
 
@@ -31,6 +32,7 @@ describe("Track A generators property tests (500 seeds each)", () => {
         expect(out.prompt.length).toBeGreaterThan(5);
         expect(out.vocab_hints.length).toBeGreaterThan(0);
         expect(out.static_hints.default.length).toBeGreaterThan(5);
+        expect(out.walkthrough_steps?.length ?? 0).toBeGreaterThanOrEqual(2);
 
         if (out.answer.kind === "number") {
           const val = Number(out.answer.value);
@@ -46,11 +48,14 @@ describe("Track A generators property tests (500 seeds each)", () => {
         if (out.answer.kind === "remainder") {
           expect(out.answer.quotient).toBeGreaterThanOrEqual(0);
           expect(out.answer.remainder).toBeGreaterThanOrEqual(0);
+          expect(out.answer.divisor).toBeGreaterThan(0);
+          expect(out.answer.remainder!).toBeLessThan(out.answer.divisor!);
         }
 
-        // Ensure number_line_bar never leaks the unknown answer.
         if (out.widget.kind === "number_line_bar") {
-          if (out.answer.value === String(out.widget.max)) {
+          if (nodeId === "logic-sequence-rule") {
+            expect(out.widget.sequence_labels?.length).toBeGreaterThanOrEqual(4);
+          } else if (out.answer.value === String(out.widget.max)) {
             expect(out.widget.hide_max_label).toBe(true);
           }
           if (nodeId === "math-add-sub-bar" && out.widget.hide_max_label === false) {
@@ -58,7 +63,16 @@ describe("Track A generators property tests (500 seeds each)", () => {
           }
         }
 
-        // Canonical answer must pass deterministic verification.
+        if (out.widget.kind === "real_world_card" && out.widget.variant === "time") {
+          if (out.widget.unknown_slot === "duration") {
+            expect(out.widget.end_time).toBeDefined();
+            expect(out.widget.duration_minutes).toBeUndefined();
+          } else if (out.widget.unknown_slot === "remaining") {
+            expect(out.widget.target_time).toBeDefined();
+            expect(out.widget.duration_minutes).toBeGreaterThan(0);
+          }
+        }
+
         const verdict = evaluateDeterministic({
           submitted: out.answer.value,
           canonical: out.answer,
@@ -75,16 +89,23 @@ describe("Track A generators property tests (500 seeds each)", () => {
     });
   }
 
-  it("covers every skill_node in skill-graph.json with a generator or >= 4 Track B cards", () => {
+  it("covers all 23 skill_nodes with generators or >= 5 varied Track B cards", () => {
     const nodes = skillGraphData as SkillNode[];
-    expect(nodes.length).toBe(17);
+    expect(nodes.length).toBe(23);
 
     for (const node of nodes) {
       if (node.track === "A") {
         expect(ALL_GENERATORS[node.id]).toBeDefined();
       } else {
         const cards = TRACK_B_CARDS.filter((c) => c.node_id === node.id);
-        expect(cards.length).toBeGreaterThanOrEqual(4);
+        expect(cards.length).toBeGreaterThanOrEqual(5);
+        if (node.rung === 1) {
+          const indices = new Set(cards.map((c) => c.correct_sentence_index));
+          expect(indices.size).toBeGreaterThanOrEqual(3);
+          for (const card of cards) {
+            expect(card.why_clue?.length ?? 0).toBeGreaterThan(10);
+          }
+        }
         const prevSeed = cards[0].card_seed;
         for (let i = 0; i < 25; i += 1) {
           const next = getTrackBCard(node.id, `${node.id}:rot:${i}`, prevSeed);

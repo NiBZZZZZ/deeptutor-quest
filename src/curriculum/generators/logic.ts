@@ -33,7 +33,7 @@ const ITEM_TRIOS: Array<[string, string, string]> = [
   ["Book", "Feather", "Gem"],
 ];
 
-export function generateLogicGrid2x2(cardSeed: string): GeneratorOutput {
+export function generateLogicGrid2x2(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
   const scouts = [...SCOUT_PAIRS[randInt(rng, 0, SCOUT_PAIRS.length - 1)]];
   const gear = [...GEAR_PAIRS[randInt(rng, 0, GEAR_PAIRS.length - 1)]];
@@ -75,15 +75,98 @@ export function generateLogicGrid2x2(cardSeed: string): GeneratorOutput {
       logic_missing_constraint: "Every row and column can only have one checkmark.",
       default: `Mark X and O in the grid for "${mainClue}" to see who gets the ${targetItem}.`,
     },
+    walkthrough_steps: [
+      `Read clue 1 carefully: "${mainClue}"`,
+      `Rule out ${otherScout} for the ${targetItem} (since each scout carries exactly one item).`,
+      `Only ${winnerScout} is left for the ${targetItem}. Answer: ${winnerScout}.`,
+    ],
   };
 }
 
-export function generateLogicSequence(cardSeed: string): GeneratorOutput {
+export function generateLogicSequence(cardSeed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
-  const start = randInt(rng, 2, 10);
-  const diff = randInt(rng, 2, 6);
-  const seq = [start, start + diff, start + diff * 2, start + diff * 3];
-  const next = start + diff * 4;
+  let seq: number[];
+  let next: number;
+  let walkthroughSteps: string[];
+  let defaultHint: string;
+  let slipHint: string;
+
+  if (tier === 1) {
+    const start = randInt(rng, 2, 12);
+    const diff = randInt(rng, 2, 7);
+    seq = [start, start + diff, start + diff * 2, start + diff * 3];
+    next = start + diff * 4;
+    walkthroughSteps = [
+      `Find the jump between neighboring terms: ${seq[1]} − ${seq[0]} = +${diff}.`,
+      `Check that the same rule repeats: ${seq[1]} + ${diff} = ${seq[2]}, ${seq[2]} + ${diff} = ${seq[3]}.`,
+      `Apply the rule once more: ${seq[3]} + ${diff} = ${next}.`,
+    ];
+    slipHint = `Check how much is added from ${seq[0]} to ${seq[1]}. Add that same amount to ${seq[3]}.`;
+    defaultHint = "Compare the first two numbers to find the repeating jump rule.";
+  } else if (tier === 2) {
+    const useDoubling = rng() < 0.5;
+    if (useDoubling) {
+      const start = randInt(rng, 2, 5);
+      seq = [start, start * 2, start * 4, start * 8];
+      next = start * 16;
+      walkthroughSteps = [
+        `Compare neighboring terms: ${seq[0]} → ${seq[1]} → ${seq[2]} multiplies by 2 each time.`,
+        `Check the last shown pair: ${seq[2]} × 2 = ${seq[3]}.`,
+        `Double again to get the next signal: ${seq[3]} × 2 = ${next}.`,
+      ];
+      slipHint = `Instead of adding the same amount, check if each number doubles (× 2).`;
+      defaultHint = "Test whether multiplying each number by 2 reaches the next number.";
+    } else {
+      const start = randInt(rng, 1, 6);
+      const firstJump = randInt(rng, 2, 4);
+      const jumpInc = randInt(rng, 1, 2);
+      const j0 = firstJump;
+      const j1 = firstJump + jumpInc;
+      const j2 = firstJump + jumpInc * 2;
+      const j3 = firstJump + jumpInc * 3;
+      seq = [start, start + j0, start + j0 + j1, start + j0 + j1 + j2];
+      next = seq[3] + j3;
+      walkthroughSteps = [
+        `List the jumps between terms: +${j0}, +${j1}, +${j2}.`,
+        `Spot the pattern in the jumps: each jump grows by +${jumpInc}, so the next jump is +${j3}.`,
+        `Add that jump to the last term: ${seq[3]} + ${j3} = ${next}.`,
+      ];
+      slipHint = `Find the jump between each pair of numbers (+${j0}, +${j1}, +${j2})—the jumps are growing!`;
+      defaultHint = "Write down the gap between each pair of numbers and look for a pattern in the gaps.";
+    }
+  } else {
+    const useFib = rng() < 0.5;
+    if (useFib) {
+      const a = randInt(rng, 1, 4);
+      const b = randInt(rng, a, a + 4);
+      const c = a + b;
+      const d = b + c;
+      seq = [a, b, c, d];
+      next = c + d;
+      walkthroughSteps = [
+        `Notice each new term equals the sum of the two terms before it: ${a} + ${b} = ${c}.`,
+        `Check the next term: ${b} + ${c} = ${d}.`,
+        `Add the last two shown terms: ${c} + ${d} = ${next}.`,
+      ];
+      slipHint = `Try adding the previous two numbers together to build the next number.`;
+      defaultHint = "Look at how two neighboring numbers combine to make the number right after them.";
+    } else {
+      const start = randInt(rng, 1, 4);
+      const addC = randInt(rng, 1, 2);
+      const s1 = start * 2 + addC;
+      const s2 = s1 * 2 + addC;
+      const s3 = s2 * 2 + addC;
+      seq = [start, s1, s2, s3];
+      next = s3 * 2 + addC;
+      walkthroughSteps = [
+        `Test a two-step rule (multiply then add): ${start} × 2 + ${addC} = ${s1}.`,
+        `Check it on the next terms: ${s1} × 2 + ${addC} = ${s2}, ${s2} × 2 + ${addC} = ${s3}.`,
+        `Apply the rule to ${s3}: ${s3} × 2 + ${addC} = ${next}.`,
+      ];
+      slipHint = `Double the previous number, then add a small constant (${addC}) to see if it matches.`;
+      defaultHint = "The rule uses both multiplying by 2 and adding a small number.";
+    }
+  }
 
   return {
     node_id: "logic-sequence-rule",
@@ -91,23 +174,25 @@ export function generateLogicSequence(cardSeed: string): GeneratorOutput {
     prompt: `Signal pattern: ${seq.join(", ")}, ? — What number comes next?`,
     widget: {
       kind: "number_line_bar",
-      min: start,
-      max: next,
-      step: diff,
-      segments: [diff, diff, diff, diff],
-      prompt: `Find the jump between neighboring numbers in ${seq.join(", ")}.`,
+      min: 0,
+      max: 5,
+      step: 1,
+      segments: [1, 1, 1, 1, 1],
+      sequence_labels: [...seq.map(String), "?"],
+      prompt: `Find the pattern rule in ${seq.join(", ")} to predict the missing tile.`,
       hide_max_label: true,
     },
     answer: { kind: "number", value: String(next) },
-    vocab_hints: ["pattern", "rule", "next", "difference"],
+    vocab_hints: ["pattern", "rule", "next", "increase", "double"],
     static_hints: {
-      arithmetic_slip: `Check how much is added from ${seq[0]} to ${seq[1]}. Add that same amount to ${seq[3]}.`,
-      default: "Compare the first two numbers to find the repeating jump rule.",
+      arithmetic_slip: slipHint,
+      default: defaultHint,
     },
+    walkthrough_steps: walkthroughSteps,
   };
 }
 
-export function generateLogicGrid3x3(cardSeed: string): GeneratorOutput {
+export function generateLogicGrid3x3(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
   const names = [...GUILD_TRIOS[randInt(rng, 0, GUILD_TRIOS.length - 1)]];
   const items = [...ITEM_TRIOS[randInt(rng, 0, ITEM_TRIOS.length - 1)]];
@@ -160,10 +245,15 @@ export function generateLogicGrid3x3(cardSeed: string): GeneratorOutput {
       logic_missing_constraint: `Put an X in the ${targetItem} column for everyone ruled out by the clues.`,
       default: `Rule out ${otherA} and ${otherB} for the ${targetItem} column first.`,
     },
+    walkthrough_steps: [
+      `Use "${clue1}" to cross ${otherA} out of the ${targetItem} column.`,
+      `Use "${clue2}" to cross ${otherB} out of the ${targetItem} column.`,
+      `Only ${owner} remains available for the ${targetItem}. Answer: ${owner}.`,
+    ],
   };
 }
 
-export const LOGIC_GENERATORS: Record<string, (seed: string) => GeneratorOutput> = {
+export const LOGIC_GENERATORS: Record<string, (seed: string, tier?: 1 | 2 | 3) => GeneratorOutput> = {
   "logic-grid-2x2": generateLogicGrid2x2,
   "logic-sequence-rule": generateLogicSequence,
   "logic-grid-3x3": generateLogicGrid3x3,
