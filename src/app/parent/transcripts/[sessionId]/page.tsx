@@ -30,6 +30,9 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   sunk_cost_fallacy: "Chased past losses",
   critical_path_slip: "Summed parallel tasks linearly",
   estimation_off_scale: "Estimate was far off scale",
+  spatial_orientation: "Rotated or folded cube face incorrectly",
+  confounded_variable: "Changed more than one test variable",
+  short_term_greed: "Picked short-term move over long-term trust",
 };
 
 function getErrorLabel(code: string): string {

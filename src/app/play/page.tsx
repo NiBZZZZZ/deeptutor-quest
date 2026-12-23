@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CampaignBanner } from "@/components/CampaignBanner";
 import { GuardianBossBanner } from "@/components/GuardianBossBanner";
 import { PuzzleStudioModal } from "@/components/PuzzleStudioModal";
@@ -11,6 +11,12 @@ import { RubricChecklist } from "@/components/track-b/RubricChecklist";
 import { ScaffoldedResponse } from "@/components/track-b/ScaffoldedResponse";
 import { PushToTalkInput } from "@/components/voice/PushToTalkInput";
 import { ReadAloudButton } from "@/components/voice/ReadAloudButton";
+import {
+  BinaryBeaconWidget,
+  CubeNetWidget,
+  RadarGridWidget,
+  SwitchTrackWidget,
+} from "@/components/widgets/BebrasWidgets";
 import { BalanceScale } from "@/components/widgets/BalanceScale";
 import {
   RuleCardsWidget,
@@ -31,6 +37,11 @@ import {
   RookieBotWidget,
   TaskDagWidget,
 } from "@/components/widgets/SystemsWidgets";
+import {
+  LogicCircuitWidget,
+  TrustArenaWidget,
+  VariableLabWidget,
+} from "@/components/widgets/SimulationWidgets";
 import { VisualWalkthrough } from "@/components/widgets/VisualWalkthrough";
 import skillGraphData from "@/curriculum/skill-graph.json";
 import { THEMES } from "@/curriculum/themes";
@@ -143,6 +154,8 @@ export default function PlayPage() {
 
   // Progression & UI feedback
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
+  const lastWrongAtRef = useRef<number>(0);
+  const [rushNudge, setRushNudge] = useState<string | null>(null);
   const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
   const [sessionSolvedCount, setSessionSolvedCount] = useState<number>(0);
   const [sessionXpCount, setSessionXpCount] = useState<number>(0);
@@ -728,6 +741,8 @@ export default function PlayPage() {
       }
 
       if (data.correct) {
+        setRushNudge(null);
+        lastWrongAtRef.current = 0;
         if (gauntletActive) {
           const nextScore = gauntletScore + 1;
           const nextDomains = [...gauntletDomains, activeCard.node.domain_tag];
@@ -860,6 +875,13 @@ export default function PlayPage() {
         setCanonicalAnswer(data.canonical_answer);
         setWalkthroughSteps(data.walkthrough_steps ?? []);
       } else if (data.hint_count !== undefined) {
+        const now = Date.now();
+        if (lastWrongAtRef.current > 0 && now - lastWrongAtRef.current < 5000) {
+          setRushNudge("Slow down! Take 5 seconds to check one clue before tapping again.");
+        } else {
+          setRushNudge(null);
+        }
+        lastWrongAtRef.current = now;
         setHintCount(data.hint_count);
       }
     } finally {
@@ -911,6 +933,13 @@ export default function PlayPage() {
         wKind === "constraint_forge" ||
         wKind === "rookie_bot" ||
         wKind === "fermi_builder" ||
+        wKind === "cube_net" ||
+        wKind === "switch_track" ||
+        wKind === "radar_mines" ||
+        wKind === "logic_circuit" ||
+        wKind === "trust_arena" ||
+        wKind === "variable_lab" ||
+        (activeWidget?.kind === "binary_beacon" && activeWidget.mode === "parity_glitch") ||
         (activeWidget?.kind === "real_world_card" &&
           (activeWidget.variant === "deal_compare" ||
             activeWidget.variant === "growth_race" ||
@@ -930,6 +959,13 @@ export default function PlayPage() {
         wKind === "constraint_forge" ||
         wKind === "rookie_bot" ||
         wKind === "fermi_builder" ||
+        wKind === "cube_net" ||
+        wKind === "switch_track" ||
+        wKind === "radar_mines" ||
+        wKind === "logic_circuit" ||
+        wKind === "trust_arena" ||
+        wKind === "variable_lab" ||
+        (activeWidget?.kind === "binary_beacon" && activeWidget.mode === "parity_glitch") ||
         (activeWidget?.kind === "real_world_card" &&
           (activeWidget.variant === "deal_compare" ||
             activeWidget.variant === "growth_race" ||
@@ -1606,6 +1642,62 @@ export default function PlayPage() {
                 onChangeValue={setAnswer}
               />
             )}
+            {activeCard.track === "A" && wKind === "cube_net" && (
+              <CubeNetWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "cube_net" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "binary_beacon" && (
+              <BinaryBeaconWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "binary_beacon" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "switch_track" && (
+              <SwitchTrackWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "switch_track" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "radar_mines" && (
+              <RadarGridWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "radar_mines" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "logic_circuit" && (
+              <LogicCircuitWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "logic_circuit" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "trust_arena" && (
+              <TrustArenaWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "trust_arena" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "variable_lab" && (
+              <VariableLabWidget
+                key={activeCard.card_seed}
+                widget={activeCard.widget as Extract<WidgetPayload, { kind: "variable_lab" }>}
+                selectedAnswer={answer}
+                onSelectAnswer={setAnswer}
+              />
+            )}
 
             {/* Track B */}
             {activeCard.track === "B" && activeCard.card && (
@@ -1727,16 +1819,16 @@ export default function PlayPage() {
                   >
                     {submitting ? "Checking..." : "Submit"}
                   </button>
-                  {activeCard.track === "A" && !isBossAttempt && activeMode !== "teach_rookie" && (
+                  {activeCard.track === "A" && !isBossAttempt && !gauntletActive && activeMode !== "teach_rookie" && (
                     <button
                       type="button"
-                      disabled={submitting || hintCount >= 2 || (attemptCount === 0 && !answer.trim())}
+                      disabled={submitting || hintCount >= 2 || attemptCount === 0}
                       onClick={() => void requestHint()}
-                      title={attemptCount === 0 && !answer.trim() ? "Try an answer first!" : undefined}
+                      title={attemptCount === 0 ? "Try once to unlock hint" : undefined}
                       className="min-h-12 rounded-xl border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-800 hover:bg-slate-200 disabled:opacity-50"
                     >
-                      {attemptCount === 0 && !answer.trim()
-                        ? "Try First for Hint"
+                      {attemptCount === 0
+                        ? "Try Once for Hint"
                         : `Hint (${2 - hintCount} left)`}
                     </button>
                   )}
@@ -1847,6 +1939,12 @@ export default function PlayPage() {
                     </button>
                   )}
                 </div>
+              </div>
+            )}
+
+            {rushNudge && !solved && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900">
+                {rushNudge}
               </div>
             )}
 

@@ -5,9 +5,11 @@ import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
+import { BEBRAS_GENERATORS } from "@/curriculum/generators/puzzles-bebras";
 import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
 import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { SIMULATION_GENERATORS } from "@/curriculum/generators/simulations";
 import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
 import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { getPool } from "@/lib/db";
@@ -27,9 +29,25 @@ const TRACK_A_GENERATORS = {
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
   ...FERMI_GENERATORS,
+  ...BEBRAS_GENERATORS,
+  ...SIMULATION_GENERATORS,
 };
 
 function sanitizePublicWidget(widget: WidgetPayload): WidgetPayload {
+  if (widget.kind === "variable_lab") {
+    const { winning_var_id: _hiddenWin, ...rest } = widget as WidgetPayload & {
+      winning_var_id?: unknown;
+    };
+    void _hiddenWin;
+    return rest as WidgetPayload;
+  }
+  if (widget.kind === "trust_arena" && widget.hide_bot_type) {
+    const { bot_reactive: _hiddenBot, ...rest } = widget as WidgetPayload & {
+      bot_reactive?: unknown;
+    };
+    void _hiddenBot;
+    return rest as WidgetPayload;
+  }
   if (widget.kind !== "number_line_bar") return widget;
   let next = widget;
   if (widget.hide_max_label) {

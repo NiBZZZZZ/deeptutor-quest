@@ -10,9 +10,11 @@ import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
+import { BEBRAS_GENERATORS } from "@/curriculum/generators/puzzles-bebras";
 import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
 import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { SIMULATION_GENERATORS } from "@/curriculum/generators/simulations";
 import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
 import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { runDebateChallenger, runSocraticCoach } from "@/eval/coach";
@@ -82,6 +84,8 @@ const TRACK_A_GENERATORS = {
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
   ...FERMI_GENERATORS,
+  ...BEBRAS_GENERATORS,
+  ...SIMULATION_GENERATORS,
 };
 
 const XP_ROOKIE_TEACH = 20;
@@ -912,6 +916,7 @@ export async function POST(req: NextRequest) {
 
       const enrichedPayload = {
         ...payload,
+        hint_count: input.hint_count,
         counts_for_accuracy: !skipOutcome,
         ...(progressRes.bossShieldCleared
           ? {
@@ -1431,6 +1436,7 @@ export async function POST(req: NextRequest) {
 
     const enrichedPayload: Record<string, unknown> = {
       ...responsePayload,
+      hint_count: input.hint_count,
       counts_for_accuracy: !skipOutcome,
       ...(progressRes.bossShieldCleared
         ? {

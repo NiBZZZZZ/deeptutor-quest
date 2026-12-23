@@ -607,7 +607,7 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     node_id: "rhetoric-fallacy-spotter",
     card_seed: "fal-r1-coincidence",
     rung: 1,
-    title: "The Lucky Purple Socks",
+    title: "The Rooster's Sunrise: Lucky Purple Socks",
     passage:
       "Jada wore her new purple socks to Saturday's soccer match. She scored two goals in the second half. Afterward she told her brother that the purple socks caused her goals. Her coach pointed out she had practiced shooting drills every afternoon that week.",
     sentences: [
@@ -661,7 +661,7 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     node_id: "rhetoric-fallacy-spotter",
     card_seed: "fal-r1-distraction",
     rung: 1,
-    title: "The Late Bedtime Switch",
+    title: "The Squirrel! Trick: Late Bedtime Switch",
     passage:
       "Dad asked Jonah why his bike helmet was left out in the driveway rain. Jonah answered by saying his team won the relay race and everyone should get ice cream. The wet helmet still sat near the curb. Dad gently steered the talk back to putting gear away.",
     sentences: [
@@ -728,6 +728,78 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     correct_sentence_index: 3,
     why_clue: "Calling someone 'silly' attacks the person instead of checking whether the baking soda actually expired.",
     vocab_hints: ["argument", "evidence", "reason", "trick", "claim"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-straw-man",
+    rung: 1,
+    title: "Cartoon Opponent: Shorter Homework",
+    passage:
+      "Nadia suggested giving twenty minutes of math practice instead of forty so kids still have time to read at home. Her classmate groaned and replied that Nadia wants to cancel math forever and never learn multiplication. The teacher wrote Nadia's twenty-minute plan on the board. Most students still agreed practice helps, just not for an hour every night.",
+    sentences: [
+      "Nadia suggested giving twenty minutes of math practice instead of forty so kids still have time to read at home.",
+      "Her classmate groaned and replied that Nadia wants to cancel math forever and never learn multiplication.",
+      "The teacher wrote Nadia's twenty-minute plan on the board.",
+      "Most students still agreed practice helps, just not for an hour every night.",
+    ],
+    prompt: "Tap the sentence that turns Nadia's real idea into a silly Cartoon Opponent.",
+    correct_sentence_index: 1,
+    why_clue: "Nadia never said to cancel math forever—her classmate twisted a smaller idea into an extreme one that is easy to knock down.",
+    vocab_hints: ["straw man", "exaggerate", "claim", "argument", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-loaded-question",
+    rung: 1,
+    title: "The Trap Question: Library Book",
+    passage:
+      "A mysterious smudge appeared on the class atlas cover. Before asking anyone what happened, Jay demanded to know why Sam stopped taking care of classroom books. Sam had actually been reading a different book at the reading table all morning. Checking the ink color later showed it matched a leaking blue marker inside the supply bin.",
+    sentences: [
+      "A mysterious smudge appeared on the class atlas cover.",
+      "Before asking anyone what happened, Jay demanded to know why Sam stopped taking care of classroom books.",
+      "Sam had actually been reading a different book at the reading table all morning.",
+      "Checking the ink color later showed it matched a leaking blue marker inside the supply bin.",
+    ],
+    prompt: "Tap the sentence that hides an unfair blame inside a Trap Question.",
+    correct_sentence_index: 1,
+    why_clue: "Asking 'why did you stop taking care of books' assumes Sam was guilty before anyone checked the facts.",
+    vocab_hints: ["trap question", "assume", "blame", "evidence", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-circular",
+    rung: 1,
+    title: "Spinning in Circles: The Best Comic",
+    passage:
+      "Devon asked his cousin why Rocket Panda was the funniest comic book at the fair. His cousin answered that Rocket Panda is the funniest because it makes everyone laugh the most. Devon flipped through two pages looking for clever jokes. He wondered if there was a real clue, like surprise endings or expressive drawings.",
+    sentences: [
+      "Devon asked his cousin why Rocket Panda was the funniest comic book at the fair.",
+      "His cousin answered that Rocket Panda is the funniest because it makes everyone laugh the most.",
+      "Devon flipped through two pages looking for clever jokes.",
+      "He wondered if there was a real clue, like surprise endings or expressive drawings.",
+    ],
+    prompt: "Tap the sentence that just repeats the claim in a circle instead of giving a new reason.",
+    correct_sentence_index: 1,
+    why_clue: "'Funniest because it makes everyone laugh the most' repeats the same idea using different words instead of proving it.",
+    vocab_hints: ["circle", "repeat", "reason", "evidence", "trick"],
+  },
+  {
+    node_id: "rhetoric-fallacy-spotter",
+    card_seed: "fal-r1-tu-quoque",
+    rung: 1,
+    title: "Look Who's Talking: Bike Light",
+    passage:
+      "Tara reminded her older brother that riding without a rear light after sunset is dangerous. He laughed and said she had no right to talk because she forgot her helmet once last summer. The street lamps were already flickering on along the avenue. Tara still clicked a spare red blinker onto his backpack strap.",
+    sentences: [
+      "Tara reminded her older brother that riding without a rear light after sunset is dangerous.",
+      "He laughed and said she had no right to talk because she forgot her helmet once last summer.",
+      "The street lamps were already flickering on along the avenue.",
+      "Tara still clicked a spare red blinker onto his backpack strap.",
+    ],
+    prompt: "Tap the sentence that dodges the safety point by pointing back at Tara's past mistake.",
+    correct_sentence_index: 1,
+    why_clue: "Pointing out someone else's past mistake does not make riding without a light any safer today.",
+    vocab_hints: ["dodge", "mistake", "safety", "evidence", "trick"],
   },
 
   // ---------------------------------------------------------------------------
@@ -1781,6 +1853,124 @@ export const TRACK_B_CARDS: TrackBCard[] = [
     prompt: "Select the best steelman for quiet readers, then defend your claim using the glass side room clue.",
     why_clue: "Naming the real need (peaceful focus) lets you answer it directly with a sound-separated room.",
     vocab_hints: ["steelman", "objection", "debate", "evidence", "update"],
+  },
+
+  // ---------------------------------------------------------------------------
+  // phil-if-machine — Rung 2 (6 cards, card_mode: "concept_line")
+  // ---------------------------------------------------------------------------
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-theseus",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "Ship of Theseus",
+    passage:
+      "A wooden explorer ship sails for many years, and one rotting plank is replaced each month until every single plank is brand new. Someone quietly saves all the old planks in a barn and rebuilds a second ship out of them. Place your marker on the line and explain what makes a ship the real original.",
+    sentences: [
+      "A wooden explorer ship sails for many years, and one rotting plank is replaced each month until every single plank is brand new.",
+      "Someone quietly saves all the old planks in a barn and rebuilds a second ship out of them.",
+      "Place your marker on the line and explain what makes a ship the real original.",
+    ],
+    left_pole: "Real original ship",
+    right_pole: "Brand-new ship",
+    if_stretch: "What if we only swapped ONE plank—would it still be the same ship? Where is your exact boundary?",
+    prompt: "Slide your marker and explain in 1–2 sentences why that ship is or isn't the original.",
+    vocab_hints: ["identity", "original", "boundary", "reason", "parts"],
+  },
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-gyges",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "The Ring of Gyges",
+    passage:
+      "Imagine finding a magic ring that turns you completely invisible whenever you twist it, so nobody would ever know what you did. Some people think rules only matter when someone is watching. Others think fairness matters even in total secrecy.",
+    sentences: [
+      "Imagine finding a magic ring that turns you completely invisible whenever you twist it, so nobody would ever know what you did.",
+      "Some people think rules only matter when someone is watching.",
+      "Others think fairness matters even in total secrecy.",
+    ],
+    left_pole: "Still be fair",
+    right_pole: "Break the rules",
+    if_stretch: "What if breaking the rule meant nobody got hurt and nobody ever found out—would your reason change?",
+    prompt: "Slide your marker and explain what should guide a choice when nobody is watching.",
+    vocab_hints: ["fairness", "invisible", "rules", "trust", "reason"],
+  },
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-robot-friend",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "Can a Robot Be a True Friend?",
+    passage:
+      "A new helper robot remembers your birthday, plays chess with you every afternoon, and always listens when you have a rough day. It can smile on a screen and say kind words, even though it was programmed by engineers. Place your marker on whether it can be a true friend.",
+    sentences: [
+      "A new helper robot remembers your birthday, plays chess with you every afternoon, and always listens when you have a rough day.",
+      "It can smile on a screen and say kind words, even though it was programmed by engineers.",
+      "Place your marker on whether it can be a true friend.",
+    ],
+    left_pole: "True friend",
+    right_pole: "Just a clever tool",
+    if_stretch: "What if the robot could actually choose to stay loyal even when a newer battery arrived?",
+    prompt: "Slide your marker and explain what rule or ingredient makes someone a real friend.",
+    vocab_hints: ["friendship", "feelings", "choice", "robot", "boundary"],
+  },
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-treasure-split",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "Fair Treasure Split",
+    passage:
+      "Three kids find a jar holding 120 shiny marbles in a dusty attic. Maya solved the map clue, Leo carried the heavy box down the stairs, and Sam stood guard watching for spiders. Decide whether they should split the marbles equally or by effort.",
+    sentences: [
+      "Three kids find a jar holding 120 shiny marbles in a dusty attic.",
+      "Maya solved the map clue, Leo carried the heavy box down the stairs, and Sam stood guard watching for spiders.",
+      "Decide whether they should split the marbles equally or by effort.",
+    ],
+    left_pole: "Equal share",
+    right_pole: "Effort share",
+    if_stretch: "What if one teammate broke their ankle and couldn't carry anything—should they still get the same share?",
+    prompt: "Slide your marker and explain what makes a split truly fair.",
+    vocab_hints: ["fairness", "equal", "effort", "teamwork", "rule"],
+  },
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-copy-machine",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "The Copying Machine",
+    passage:
+      "A sci-fi copying machine scans an object and builds an exact twin for free without taking the original. Copying a chocolate chip cookie gives everyone a snack with no one losing a bite. Copying a song a friend wrote lets everyone hear it, but maybe your friend earned credit for inventing it.",
+    sentences: [
+      "A sci-fi copying machine scans an object and builds an exact twin for free without taking the original.",
+      "Copying a chocolate chip cookie gives everyone a snack with no one losing a bite.",
+      "Copying a song a friend wrote lets everyone hear it, but maybe your friend earned credit for inventing it.",
+    ],
+    left_pole: "Always okay to copy",
+    right_pole: "Ask permission first",
+    if_stretch: "What if the inventor gets credit and a thank-you, even when nobody pays for the copy?",
+    prompt: "Slide your marker and explain the difference between copying things and copying someone's ideas.",
+    vocab_hints: ["copying", "credit", "ideas", "permission", "fairness"],
+  },
+  {
+    node_id: "phil-if-machine",
+    card_seed: "phil-if-honest-lie",
+    rung: 2,
+    card_mode: "concept_line",
+    title: "The Honest Lie",
+    passage:
+      "Your best friend painted a picture for two hours and proudly asks if you love it. You think the colors look a little muddy, and telling the blunt truth might hurt their feelings. Should you tell a kind lie to protect their feelings or tell the gentle truth?",
+    sentences: [
+      "Your best friend painted a picture for two hours and proudly asks if you love it.",
+      "You think the colors look a little muddy, and telling the blunt truth might hurt their feelings.",
+      "Should you tell a kind lie to protect their feelings or tell the gentle truth?",
+    ],
+    left_pole: "Kind lie",
+    right_pole: "Gentle truth",
+    if_stretch: "What if your friend is entering that painting in a contest tomorrow and asks how to make it stronger?",
+    prompt: "Slide your marker and explain when kindness or honesty should come first.",
+    vocab_hints: ["honesty", "kindness", "feelings", "trust", "boundary"],
   },
 ];
 

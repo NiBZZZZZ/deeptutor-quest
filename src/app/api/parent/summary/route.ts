@@ -38,6 +38,9 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   sunk_cost_fallacy: "Chased past cost instead of next odds",
   critical_path_slip: "Missed a blocking task dependency",
   estimation_off_scale: "Estimate was far off scale",
+  spatial_orientation: "Rotated or folded cube face incorrectly",
+  confounded_variable: "Changed more than one test variable",
+  short_term_greed: "Picked short-term move over long-term trust",
 };
 
 function getErrorLabel(code: string): string {
@@ -60,22 +63,31 @@ function buildOfflinePrompt(params: {
   gapTitle: string | null;
 }): string {
   const { childName, recentSkill, topErrorLabel, gapTitle } = params;
-  if (recentSkill && topErrorLabel) {
-    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight and share how they spotted any ${topErrorLabel.toLowerCase()}.`;
+  const skill = recentSkill ?? gapTitle;
+  const skillLower = skill?.toLowerCase() ?? "";
+
+  if (skillLower.includes("unit") || skillLower.includes("price") || skillLower.includes("shop")) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, I'm confused — the big \$6 box looks way more expensive than the small \$3 box, so the small one MUST be the better deal, right?" Let them correct you with unit price!`;
   }
-  if (recentSkill && gapTitle) {
-    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight, and try a quick warm-up on '${gapTitle}' together.`;
+  if (skillLower.includes("trust") || skillLower.includes("game") || skillLower.includes("arena")) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, if two people share chores, I bet sneaking out of your chore every time wins forever, right?" Ask what happens on round two.`;
   }
-  if (recentSkill) {
-    return `Ask ${childName} to walk you through one '${recentSkill}' puzzle tonight and explain how they checked each step.`;
+  if (skillLower.includes("variable") || skillLower.includes("lab") || skillLower.includes("experiment")) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, to test if new yeast makes pizza fluffier, I'll change the oven temp, the flour, AND the yeast all at once. Smart?" Let them stop you!`;
   }
-  if (topErrorLabel) {
-    return `Ask ${childName} to share a tricky problem they tried today and talk through one way to catch a ${topErrorLabel.toLowerCase()}.`;
+  if (skillLower.includes("logic") || skillLower.includes("gate") || skillLower.includes("binary")) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, our smart lock uses an AND gate for mom's key AND dad's key — so if just I turn mine, it'll pop right open, right?" Ask them to debug it.`;
   }
-  if (gapTitle) {
-    return `Try one quick everyday example of '${gapTitle}' tonight and ask ${childName} to explain how they solved it.`;
+  if (skillLower.includes("scam") || skillLower.includes("hallucination") || skillLower.includes("weasel") || skillLower.includes("source")) {
+    return `3-Question Commercial Hunt: During the next ad or box label, ask ${childName}: (1) What are they selling? (2) What sneaky or vague phrase did they use? (3) What proof is missing?`;
   }
-  return `Ask ${childName} which quest looks most exciting to try next and what they want to solve first.`;
+  if (skill && topErrorLabel) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, I keep making a ${topErrorLabel.toLowerCase()} on '${skill}' — pretend I'm a rookie robot and tell me the ONE rule to check first!"`;
+  }
+  if (skill) {
+    return `15-sec "Play the Fool" dinner script: "Hey ${childName}, explain '${skill}' to me like I'm a confused robot in one sentence — and try to trick me with a fake mistake I have to catch!"`;
+  }
+  return `3-Question Commercial Hunt: Pick any cereal box or ad at dinner and ask ${childName}: (1) What's the big claim? (2) Is it a fact or a sales pitch? (3) What one number would prove it?`;
 }
 
 export async function GET(req: NextRequest) {
@@ -219,6 +231,9 @@ export async function GET(req: NextRequest) {
         week_turns: weekTurns,
         week_accuracy_pct:
           weekTurns > 0 ? Math.round((weekCorrect / weekTurns) * 100) : null,
+        unassisted_accuracy_pct:
+          weekTurns > 0 ? Math.round((weekCorrect / weekTurns) * 100) : null,
+        assisted_turns_count: 0,
         mastered_count: masteredCount,
         total_nodes: NODES.length,
         recent_sessions: [
@@ -305,6 +320,9 @@ export async function GET(req: NextRequest) {
         today_turns: number;
         week_turns: number;
         week_correct: number;
+        unassisted_turns: number;
+        unassisted_correct: number;
+        assisted_turns_count: number;
       }>(
         `SELECT
            COUNT(*)::int AS total_turns,
@@ -319,7 +337,26 @@ export async function GET(req: NextRequest) {
                AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
                AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
                AND t.response_cache->>'correct' = 'true'
-           )::int AS week_correct
+           )::int AS week_correct,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND COALESCE((t.response_cache->>'hint_count')::int, 0) = 0
+           )::int AS unassisted_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND COALESCE((t.response_cache->>'hint_count')::int, 0) = 0
+               AND t.response_cache->>'correct' = 'true'
+           )::int AS unassisted_correct,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND COALESCE((t.response_cache->>'hint_count')::int, 0) > 0
+           )::int AS assisted_turns_count
          FROM transcript_turns t
          JOIN sessions s ON s.id = t.session_id
          WHERE s.child_id = $1`,
@@ -440,11 +477,18 @@ export async function GET(req: NextRequest) {
       today_turns: 0,
       week_turns: 0,
       week_correct: 0,
+      unassisted_turns: 0,
+      unassisted_correct: 0,
+      assisted_turns_count: 0,
     };
     const todayMinutes = Math.round((dailyCapRes.rows[0]?.used_seconds ?? 0) / 60);
     const weekAccuracyPct =
       pulseRow.week_turns > 0
         ? Math.round((pulseRow.week_correct / pulseRow.week_turns) * 100)
+        : null;
+    const unassistedAccuracyPct =
+      pulseRow.unassisted_turns > 0
+        ? Math.round((pulseRow.unassisted_correct / pulseRow.unassisted_turns) * 100)
         : null;
 
     const spend = spendRes.rows[0] ?? {
@@ -475,6 +519,8 @@ export async function GET(req: NextRequest) {
       today_turns: pulseRow.today_turns,
       week_turns: pulseRow.week_turns,
       week_accuracy_pct: weekAccuracyPct,
+      unassisted_accuracy_pct: unassistedAccuracyPct,
+      assisted_turns_count: pulseRow.assisted_turns_count,
       mastered_count: masteredCount,
       total_nodes: NODES.length,
       spend,

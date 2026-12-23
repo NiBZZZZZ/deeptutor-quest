@@ -20,6 +20,9 @@ export const ErrorCodeSchema = z.enum([
   "sunk_cost_fallacy",
   "critical_path_slip",
   "estimation_off_scale",
+  "spatial_orientation",
+  "confounded_variable",
+  "short_term_greed",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -244,6 +247,96 @@ export type WidgetPayload =
       rookie_steps: Array<{ step_num: number; text: string }>;
       choices: string[];
       prompt: string;
+    }
+  | {
+      kind: "cube_net";
+      mode: "fold" | "tumble";
+      cells?: Array<{ r: number; c: number; label: string; highlight?: boolean }>;
+      grid_size?: { rows: number; cols: number };
+      start?: { r: number; c: number };
+      path?: Array<"N" | "E" | "S" | "W">;
+      initial_faces?: {
+        top: string;
+        front: string;
+        right: string;
+        bottom: string;
+        back: string;
+        left: string;
+      };
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "binary_beacon";
+      mode: "decode" | "parity_glitch";
+      bits?: number[];
+      weights?: number[];
+      grid?: number[][];
+      row_parity?: number[];
+      col_parity?: number[];
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "switch_track";
+      switches: Array<{
+        id: string;
+        x: number;
+        y: number;
+        initial: "L" | "R";
+        left_target: string;
+        right_target: string;
+      }>;
+      stations: Array<{ id: string; label: string; x: number; y: number }>;
+      pod_count: number;
+      mode: "trace" | "fix_switch";
+      target_station?: string;
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "radar_mines";
+      rows: number;
+      cols: number;
+      cells: Array<{ r: number; c: number; clue?: number; label?: string }>;
+      mode: "find_mine" | "find_safe";
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "logic_circuit";
+      mode: "toggle_inputs" | "pick_gate";
+      inputs: Array<{ id: string; label: string; value: 0 | 1; locked?: boolean }>;
+      gates: Array<{ id: string; in_ids: string[]; op: "AND" | "OR" | "NOT" | "editable" }>;
+      target_output: 0 | 1;
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "trust_arena";
+      mode: "deduce_bot" | "counter_strategy" | "tournament";
+      rounds: number;
+      payoffs: { cc: number; cd: number; dc: number; dd: number };
+      noise_pct?: number;
+      bot_rules?: { start: "C" | "D"; after_c: "C" | "D"; after_d: "C" | "D"; sticky_d?: boolean };
+      bot_reactive?: "copycat" | "cheater" | "cooperator" | "grudger";
+      hide_bot_type?: boolean;
+      visible_bot_name?: string;
+      choices: string[];
+      prompt: string;
+    }
+  | {
+      kind: "variable_lab";
+      theme: "plant" | "rocket" | "gear_cart";
+      mode: "configure_fair_test" | "spot_confounder" | "discover_cause";
+      target_variable: string;
+      variables: Array<{ id: string; label: string; emoji: string; options: string[] }>;
+      pod_a: Record<string, number>;
+      pod_b: Record<string, number>;
+      test_outcomes?: Record<string, number>;
+      winning_var_id?: string;
+      choices?: string[];
+      prompt: string;
     };
 
 export interface CanonicalAnswer {
@@ -288,7 +381,11 @@ export interface TrackBCard {
     | "weasel_xray"
     | "source_check"
     | "debate_spar"
-    | "audience_shift";
+    | "audience_shift"
+    | "concept_line";
+  left_pole?: string;
+  right_pole?: string;
+  if_stretch?: string;
   source_log?: string[];
   statements?: Array<{ text: string; expected: "FACT" | "INFERENCE" | "OPINION" }>;
   steelman_choices?: string[];

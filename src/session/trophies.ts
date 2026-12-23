@@ -128,6 +128,24 @@ export const TROPHY_CATALOG: TrophyDefinition[] = [
     emoji: "🔭",
     description: "Missed the order of magnitude on a big Fermi estimate.",
   },
+  {
+    error_code: "spatial_orientation",
+    title: "Cube-Twister Imp",
+    emoji: "🧊",
+    description: "Flipped or rotated a 3D cube face the wrong way.",
+  },
+  {
+    error_code: "confounded_variable",
+    title: "Sneaky-Dial Gremlin",
+    emoji: "🧪",
+    description: "Changed more than one dial during a science test.",
+  },
+  {
+    error_code: "short_term_greed",
+    title: "Greedy-Coin Fox",
+    emoji: "🦊",
+    description: "Chased a quick coin grab and lost long-term trust.",
+  },
 ];
 
 export const TROPHY_BY_CODE = new Map<ErrorCode, TrophyDefinition>(

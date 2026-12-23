@@ -4,9 +4,11 @@ import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
 import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
 import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
 import { MATH_GENERATORS } from "@/curriculum/generators/math";
+import { BEBRAS_GENERATORS } from "@/curriculum/generators/puzzles-bebras";
 import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
 import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { SIMULATION_GENERATORS } from "@/curriculum/generators/simulations";
 import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
 import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { evaluateDeterministic } from "@/eval/deterministic";
@@ -20,6 +22,8 @@ const ALL_GENERATORS = {
   ...FORMAL_LOGIC_GENERATORS,
   ...SYSTEMS_GENERATORS,
   ...FERMI_GENERATORS,
+  ...BEBRAS_GENERATORS,
+  ...SIMULATION_GENERATORS,
 };
 
 describe("Track A generators property tests (500 seeds across Tiers 1-3)", () => {
@@ -118,9 +122,9 @@ describe("Track A generators property tests (500 seeds across Tiers 1-3)", () =>
     }
   });
 
-  it("covers all 42 skill_nodes with generators or >= 5 varied Track B cards", () => {
+  it("covers all 50 skill_nodes with generators or >= 5 varied Track B cards", () => {
     const nodes = skillGraphData as SkillNode[];
-    expect(nodes.length).toBe(42);
+    expect(nodes.length).toBe(50);
 
     for (const node of nodes) {
       if (node.track === "A") {

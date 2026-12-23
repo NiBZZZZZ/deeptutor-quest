@@ -19,6 +19,8 @@ interface SummaryResponse {
   today_turns?: number;
   week_turns?: number;
   week_accuracy_pct?: number | null;
+  unassisted_accuracy_pct?: number | null;
+  assisted_turns_count?: number;
   mastered_count?: number;
   total_nodes?: number;
   alert_80_banner: boolean;
@@ -488,6 +490,11 @@ export default function ParentDashboardPage() {
   const weekTurns = summary?.week_turns ?? 0;
   const weekAccuracyPct =
     typeof summary?.week_accuracy_pct === "number" ? summary.week_accuracy_pct : null;
+  const unassistedAccuracyPct =
+    typeof summary?.unassisted_accuracy_pct === "number"
+      ? summary.unassisted_accuracy_pct
+      : null;
+  const assistedTurnsCount = summary?.assisted_turns_count ?? 0;
   const masteredCount = summary?.mastered_count ?? 0;
   const totalNodes = summary?.total_nodes ?? 0;
   const gapCount = summary?.prerequisite_gaps.length ?? 0;
@@ -649,7 +656,9 @@ export default function ParentDashboardPage() {
                 {weekAccuracyPct !== null ? `${weekAccuracyPct}%` : "—"}
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                {weekTurns} {weekTurns === 1 ? "card" : "cards"}
+                {unassistedAccuracyPct !== null
+                  ? `${unassistedAccuracyPct}% solo · ${assistedTurnsCount} with hints`
+                  : `${weekTurns} ${weekTurns === 1 ? "card" : "cards"}`}
               </p>
             </div>
 

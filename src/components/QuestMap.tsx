@@ -20,9 +20,13 @@ const REAL_WORLD_IDS = new Set([
   "ai-feed-sim",
   "dm-expected-value",
   "dm-critical-path",
+  "dm-trust-arena",
   "eng-bottleneck-systems",
   "eng-constraint-forge",
   "eng-coding-loops-sensors",
+  "eng-logic-gates",
+  "eng-binary-beacons",
+  "sci-variable-lab",
   "math-fermi-estimation",
 ]);
 

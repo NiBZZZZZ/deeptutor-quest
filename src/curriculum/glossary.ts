@@ -93,6 +93,13 @@ export const GLOSSARY: Record<string, string> = {
   "fermi estimate": "Breaking a huge question into small, sensible guesses and multiplying them.",
   "order of magnitude": "Roughly how big a number is—like tens, hundreds, or thousands.",
   gauntlet: "A mixed challenge of mystery trials from different skills with no hints.",
+  binary: "A number system using only 0s and 1s (powers of two like 1, 2, 4, 8, 16).",
+  parity: "Checking whether a row or column has an even or odd count of lit bits to spot glitches.",
+  "cube net": "A flat 6-square shape that folds cleanly into a 3D cube.",
+  "logic gate": "A tiny circuit block (AND, OR, NOT) that turns input signals into an output signal.",
+  confounder: "An extra variable that changed by mistake, ruining a fair science test.",
+  "game theory": "Studying how smart choices change when another player's moves affect your score.",
+  "thought experiment": "An imaginary 'what if' story that helps test your ideas and principles.",
 };
 
 export function lookupGlossaryWord(raw: string): { term: string; definition: string } | null {

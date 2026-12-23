@@ -28,6 +28,8 @@ export function ScaffoldedResponse({
   const [clue, setClue] = useState("");
   const [pitchA, setPitchA] = useState("");
   const [pitchB, setPitchB] = useState("");
+  const [position, setPosition] = useState(50);
+  const [conceptReason, setConceptReason] = useState("");
   const [stamps, setStamps] = useState<Array<StampChoice | "">>(() =>
     (card.statements ?? []).map(() => ""),
   );
@@ -282,6 +284,11 @@ export function ScaffoldedResponse({
           </div>
         )}
         <div className="space-y-2">
+          {debateRound === 1 && (
+            <p className="rounded-xl border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-xs font-medium text-indigo-900">
+              Think like an Imaginary Disagreer: what&apos;s the strongest reason someone else might give?
+            </p>
+          )}
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             {debateRound === 1
               ? "Round 1 — State your claim, reason, and one clue"
@@ -345,6 +352,69 @@ export function ScaffoldedResponse({
             className="min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </label>
+      </div>
+    );
+  }
+
+  // 6) P4C If-Machine Concept Line
+  if (card.card_mode === "concept_line") {
+    function updateConceptLine(nextPos: number, nextReason: string) {
+      setPosition(nextPos);
+      setConceptReason(nextReason);
+      const trimmed = nextReason.trim();
+      if (trimmed) {
+        onChange(`Position: ${nextPos}%. My reason: ${trimmed}`);
+      } else {
+        onChange("");
+      }
+    }
+
+    return (
+      <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+        <div>
+          <h3 className="text-base font-bold text-slate-900">{card.title}</h3>
+          <div className="mt-1">
+            <InteractivePassage passage={card.passage} />
+          </div>
+        </div>
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-700">
+            <span>{card.left_pole ?? "Strongly Agree"}</span>
+            <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-indigo-800">
+              {position}%
+            </span>
+            <span>{card.right_pole ?? "Strongly Disagree"}</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={position}
+            aria-label="Concept line position"
+            onChange={(e) => updateConceptLine(Number(e.target.value), conceptReason)}
+            className="min-h-11 w-full cursor-pointer accent-indigo-600"
+          />
+        </div>
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Explain your reasoning in 1–2 sentences
+          </span>
+          <textarea
+            rows={3}
+            value={conceptReason}
+            onChange={(e) => updateConceptLine(position, e.target.value)}
+            placeholder="I placed my marker here because..."
+            className="w-full rounded-xl border border-slate-300 p-3 text-base"
+          />
+        </label>
+        {card.if_stretch && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-800">
+              What if...?
+            </p>
+            <p className="mt-1 font-medium">{card.if_stretch}</p>
+          </div>
+        )}
       </div>
     );
   }
