@@ -153,6 +153,8 @@ export default function PlayPage() {
   const loadSeqRef = useRef(0);
   const seenSeedsRef = useRef<string[]>([]);
   const cardLoadedAtRef = useRef<number>(Date.now());
+  const nextActionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const resolvedAtRef = useRef<number>(0);
   const [cardError, setCardError] = useState<string | null>(null);
   const [rushNudge, setRushNudge] = useState<string | null>(null);
   const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
@@ -1126,6 +1128,56 @@ export default function PlayPage() {
     }
   }, [activeCard?.card_seed, viewMode, showPlacement, placementIdx]);
 
+  useEffect(() => {
+    if (solved || walkthrough || bossBlocked) {
+      resolvedAtRef.current = Date.now();
+    } else {
+      resolvedAtRef.current = 0;
+    }
+  }, [solved, walkthrough, bossBlocked]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.repeat || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      if (
+        authState !== "ready" ||
+        viewMode !== "play" ||
+        showPlacement ||
+        showStudio ||
+        showTrophies ||
+        wrapped ||
+        submitting ||
+        Boolean(gauntletSummary)
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A") {
+        return;
+      }
+      if (solved || walkthrough || bossBlocked) {
+        if (
+          Date.now() - resolvedAtRef.current >= 180 &&
+          nextActionBtnRef.current &&
+          !nextActionBtnRef.current.disabled
+        ) {
+          e.preventDefault();
+          nextActionBtnRef.current.click();
+        }
+        return;
+      }
+      if (answer.trim().length > 0 && Date.now() >= rushCooldownUntil) {
+        e.preventDefault();
+        void submitAnswer(answer, "text");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   if (authState === "loading") {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center p-6 text-center">
@@ -1818,6 +1870,7 @@ export default function PlayPage() {
                 )}
                 <div className="flex flex-wrap gap-3">
                   <button
+                    ref={nextActionBtnRef}
                     type="button"
                     disabled={!choiceReveal && walkthroughSteps.length > 0 && !walkthroughChecked}
                     onClick={() => {
@@ -2017,6 +2070,7 @@ export default function PlayPage() {
                 <div className="flex flex-wrap gap-3">
                   {isBossAttempt && !bossDefeated ? (
                     <button
+                      ref={nextActionBtnRef}
                       type="button"
                       onClick={() =>
                         void loadCard(bossTargetNodeId ?? activeCard.node.id, {
@@ -2032,6 +2086,7 @@ export default function PlayPage() {
                     </button>
                   ) : (
                     <button
+                      ref={nextActionBtnRef}
                       type="button"
                       onClick={() =>
                         void loadCard(activeCard.node.id, {
