@@ -47,7 +47,7 @@ export function InteractivePassage({ passage }: { passage: string }) {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm leading-relaxed text-slate-700">
+      <p className="text-base leading-relaxed text-slate-900 sm:text-[17px]">
         {tokens.map((token, idx) => {
           if (!token) return null;
           const entry = /[A-Za-z]/.test(token) ? lookupGlossaryWord(token) : null;

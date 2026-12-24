@@ -46,6 +46,7 @@ import {
 import { VisualWalkthrough } from "@/components/widgets/VisualWalkthrough";
 import { getAllSkillNodes } from "@/curriculum/registry";
 import { SKIN_LEXICON, THEMES } from "@/curriculum/themes";
+import { buildCardReadAloudText } from "@/lib/read-aloud-text";
 import {
   ageBandToGradeBand,
   gradeBandToDefaultSkin,
@@ -950,9 +951,20 @@ export default function PlayPage() {
   const activeMapNode = mapNodes.find((n) => n.id === activeNodeId);
   const activeWidget = activeCard?.widget;
   const wKind = activeWidget?.kind;
+  const k12HasChoices = Boolean(
+    activeWidget &&
+      (wKind === "ten_frame" ||
+        wKind === "coordinate_plotter" ||
+        wKind === "code_trace_debugger" ||
+        wKind === "data_distribution_lab") &&
+      "choices" in activeWidget &&
+      activeWidget.choices &&
+      activeWidget.choices.length > 0,
+  );
   const hasDedicatedInput = Boolean(
     activeCard &&
       (activeCard.track === "B" ||
+        k12HasChoices ||
         wKind === "fraction_remainder" ||
         wKind === "logic_grid" ||
         wKind === "robot_grid" ||
@@ -980,7 +992,8 @@ export default function PlayPage() {
   );
   const isTapOnlyWidget = Boolean(
     activeCard &&
-      (wKind === "logic_grid" ||
+      (k12HasChoices ||
+        wKind === "logic_grid" ||
         wKind === "robot_grid" ||
         wKind === "rule_cards" ||
         wKind === "truth_island" ||
@@ -1211,11 +1224,14 @@ export default function PlayPage() {
                 </p>
                 <div className="flex items-center gap-2">
                   <ReadAloudButton
-                    text={
-                      currentPlacementCard.track === "A"
-                        ? currentPlacementCard.prompt
-                        : `${currentPlacementCard.card?.passage ?? ""} ${currentPlacementCard.card?.prompt ?? ""}`
-                    }
+                    autoPlay={autoReadAloud}
+                    defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
+                    text={buildCardReadAloudText({
+                      track: currentPlacementCard.track,
+                      prompt: currentPlacementCard.prompt,
+                      widget: currentPlacementCard.widget,
+                      card: currentPlacementCard.card,
+                    })}
                   />
                   <button
                     type="button"
@@ -1253,6 +1269,38 @@ export default function PlayPage() {
                 currentPlacementCard.widget?.kind === "balance_scale" && (
                   <BalanceScale widget={currentPlacementCard.widget} />
                 )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "ten_frame" && (
+                  <TenFrameWidget
+                    key={currentPlacementCard.card_seed}
+                    {...currentPlacementCard.widget}
+                    onSelectChoice={setPlacementCurrentAnswer}
+                  />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "coordinate_plotter" && (
+                  <CoordinatePlotterWidget
+                    key={currentPlacementCard.card_seed}
+                    {...currentPlacementCard.widget}
+                    onSelectChoice={setPlacementCurrentAnswer}
+                  />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "code_trace_debugger" && (
+                  <CodeTraceWidget
+                    key={currentPlacementCard.card_seed}
+                    {...currentPlacementCard.widget}
+                    onSelectChoice={setPlacementCurrentAnswer}
+                  />
+                )}
+              {currentPlacementCard.track === "A" &&
+                currentPlacementCard.widget?.kind === "data_distribution_lab" && (
+                  <DataDistributionWidget
+                    key={currentPlacementCard.card_seed}
+                    {...currentPlacementCard.widget}
+                    onSelectChoice={setPlacementCurrentAnswer}
+                  />
+                )}
               {currentPlacementCard.track === "B" && currentPlacementCard.card && (
                 <ScaffoldedResponse
                   card={currentPlacementCard.card}
@@ -1264,8 +1312,14 @@ export default function PlayPage() {
 
               <div className="flex flex-wrap gap-3">
                 {currentPlacementCard.track === "A" &&
-                  (currentPlacementCard.widget?.kind === "number_line_bar" ||
-                    currentPlacementCard.widget?.kind === "balance_scale") && (
+                  currentPlacementCard.widget?.kind !== "logic_grid" &&
+                  currentPlacementCard.widget?.kind !== "fraction_remainder" &&
+                  !(
+                    currentPlacementCard.widget &&
+                    "choices" in currentPlacementCard.widget &&
+                    currentPlacementCard.widget.choices &&
+                    currentPlacementCard.widget.choices.length > 0
+                  ) && (
                     <input
                       type="text"
                       value={placementCurrentAnswer}
@@ -1535,11 +1589,12 @@ export default function PlayPage() {
                 <ReadAloudButton
                   autoPlay={autoReadAloud}
                   defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
-                  text={
-                    activeCard.track === "A"
-                      ? (activeCard.prompt ?? "")
-                      : `${activeCard.card?.passage ?? ""} ${activeCard.card?.prompt ?? ""}`
-                  }
+                  text={buildCardReadAloudText({
+                    track: activeCard.track,
+                    prompt: activeCard.prompt,
+                    widget: activeCard.widget,
+                    card: activeCard.card,
+                  })}
                 />
                 {!isBossAttempt && activeCard.track === "A" && activeMode !== "teach_rookie" && (
                   <button

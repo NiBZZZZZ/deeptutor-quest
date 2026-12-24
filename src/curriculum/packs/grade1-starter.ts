@@ -61,7 +61,7 @@ const GRADE1_NODES: SkillNode[] = [
   {
     id: "read-story-clue-audio",
     title: "Story Clue Detective",
-    mission: "Listen to a short story and tap the sentence that holds the clue.",
+    mission: "Read or listen to a short story and tap the sentence that holds the clue.",
     domain_tag: "reading",
     track: "B",
     rung: 1,
