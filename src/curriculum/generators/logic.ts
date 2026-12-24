@@ -19,11 +19,33 @@ const GEAR_PAIRS: Array<[string, string]> = [
   ["Helmet", "Grapple"],
 ];
 
+const CAMP_TRAITS: string[] = [
+  "Red Tent",
+  "Blue Pack",
+  "Pine Trail",
+  "River Camp",
+  "Gold Badge",
+  "Star Cape",
+  "Oak Cabin",
+  "Silver Boot",
+  "Green Scarf",
+  "Sun Hat",
+];
+
 const GUILD_TRIOS: Array<[string, string, string]> = [
   ["Ari", "Bo", "Cy"],
   ["Eva", "Fin", "Gus"],
   ["Juno", "Ken", "Lin"],
   ["Pax", "Ria", "Sol"],
+  ["Mina", "Taro", "Yuki"],
+  ["Hana", "Leo", "Nori"],
+];
+
+const GUILD_QUADS: Array<[string, string, string, string]> = [
+  ["Ari", "Bo", "Cy", "Dex"],
+  ["Eva", "Fin", "Gus", "Hal"],
+  ["Juno", "Ken", "Lin", "Mae"],
+  ["Pax", "Ria", "Sol", "Tia"],
 ];
 
 const ITEM_TRIOS: Array<[string, string, string]> = [
@@ -31,11 +53,77 @@ const ITEM_TRIOS: Array<[string, string, string]> = [
   ["Map", "Torch", "Crystal"],
   ["Shield", "Flute", "Ring"],
   ["Book", "Feather", "Gem"],
+  ["Lantern", "Rope", "Whistle"],
+  ["Potion", "Helmet", "Grapple"],
 ];
 
-export function generateLogicGrid2x2(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
-  void _tier;
+const ITEM_QUADS: Array<[string, string, string, string]> = [
+  ["Key", "Compass", "Scroll", "Map"],
+  ["Torch", "Crystal", "Shield", "Flute"],
+  ["Ring", "Book", "Feather", "Gem"],
+  ["Lantern", "Rope", "Whistle", "Potion"],
+];
+
+function shuffleWithRng<T>(items: T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = randInt(rng, 0, i);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function generateLogicGrid2x2(cardSeed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
+  const trait = CAMP_TRAITS[randInt(rng, 0, CAMP_TRAITS.length - 1)];
+
+  // Tier 2 & 3 upgrade to a 3x3 multi-step deduction grid where targetItem is NEVER named in clues.
+  if (tier >= 2) {
+    const scouts = [...GUILD_TRIOS[randInt(rng, 0, GUILD_TRIOS.length - 1)]];
+    const items = [...ITEM_TRIOS[randInt(rng, 0, ITEM_TRIOS.length - 1)]];
+    const targetItemIdx = randInt(rng, 0, 2);
+    const otherItemIndices = [0, 1, 2].filter((idx) => idx !== targetItemIdx);
+    const targetItem = items[targetItemIdx];
+    const decoyA = items[otherItemIndices[0]];
+    const decoyB = items[otherItemIndices[1]];
+
+    const ownerIdx = randInt(rng, 0, 2);
+    const otherOwnerIndices = [0, 1, 2].filter((idx) => idx !== ownerIdx);
+    const owner = scouts[ownerIdx];
+    const otherA = scouts[otherOwnerIndices[0]];
+    const otherB = scouts[otherOwnerIndices[1]];
+
+    const clue1 = `The scout with the ${trait} carries the ${decoyA}.`;
+    const clue2 = `${otherA} has the ${trait}.`;
+    const clue3 = `${owner} does not carry the ${decoyB}.`;
+    const clues = [...shuffleWithRng([clue1, clue2, clue3], rng), "Each scout carries exactly one item."];
+
+    return {
+      node_id: "logic-grid-2x2",
+      card_seed: cardSeed,
+      prompt: `Who has the ${targetItem}? Chain the clues together on the grid.`,
+      widget: {
+        kind: "logic_grid",
+        rows: scouts,
+        cols: items,
+        clues,
+      },
+      answer: { kind: "choice", value: owner },
+      vocab_hints: ["clue", "match", "grid", "chain", "deduce", targetItem.toLowerCase()],
+      static_hints: {
+        logic_contradiction: `Start with the ${trait} clues to lock in who carries the ${decoyA}.`,
+        logic_missing_constraint: "Once you place the first two items, only one scout is left for the last item.",
+        default: `Chain "${clue2}" and "${clue1}" first, then mark X for ${owner} under ${decoyB}.`,
+      },
+      walkthrough_steps: [
+        `Combine "${clue2}" with "${clue1}" → ${otherA} carries the ${decoyA}.`,
+        `Since ${owner} does not carry the ${decoyB}, ${otherB} must carry the ${decoyB}.`,
+        `Only ${owner} is left for the ${targetItem}. Answer: ${owner}.`,
+      ],
+    };
+  }
+
+  // Tier 1: 2x2 grid with a 2-step attribute bridge (never gives away the answer directly!).
   const scouts = [...SCOUT_PAIRS[randInt(rng, 0, SCOUT_PAIRS.length - 1)]];
   const gear = [...GEAR_PAIRS[randInt(rng, 0, GEAR_PAIRS.length - 1)]];
 
@@ -50,14 +138,29 @@ export function generateLogicGrid2x2(cardSeed: string, _tier: 1 | 2 | 3 = 1): Ge
   const otherItem = gear[otherItemIdx];
 
   const pattern = randInt(rng, 0, 2);
-  let mainClue: string;
+  let clue1: string;
+  let clue2: string;
+  let step1: string;
+  let step2: string;
+
   if (pattern === 0) {
-    mainClue = `${otherScout} does not have the ${targetItem}.`;
+    clue1 = `The scout with the ${trait} carries the ${otherItem}.`;
+    clue2 = `${otherScout} has the ${trait}.`;
+    step1 = `Combine "${clue2}" and "${clue1}" → ${otherScout} carries the ${otherItem}.`;
+    step2 = `So ${otherScout} cannot have the ${targetItem}. Mark X for ${otherScout} under ${targetItem}.`;
   } else if (pattern === 1) {
-    mainClue = `${otherScout} carries the ${otherItem}.`;
+    clue1 = `The scout with the ${trait} does not carry the ${otherItem}.`;
+    clue2 = `${winnerScout} has the ${trait}.`;
+    step1 = `Combine "${clue2}" and "${clue1}" → ${winnerScout} does not carry the ${otherItem}.`;
+    step2 = `Each scout carries one item, so ${winnerScout} must carry the ${targetItem}.`;
   } else {
-    mainClue = `${winnerScout} does not carry the ${otherItem}.`;
+    clue1 = `${otherScout} does not have the ${trait}.`;
+    clue2 = `The scout with the ${trait} carries the ${targetItem}.`;
+    step1 = `Since ${otherScout} does not have the ${trait}, ${winnerScout} has the ${trait}.`;
+    step2 = `Now use "${clue2}" → ${winnerScout} carries the ${targetItem}.`;
   }
+
+  const clues = [...shuffleWithRng([clue1, clue2], rng), "Each scout carries exactly one item."];
 
   return {
     node_id: "logic-grid-2x2",
@@ -67,19 +170,19 @@ export function generateLogicGrid2x2(cardSeed: string, _tier: 1 | 2 | 3 = 1): Ge
       kind: "logic_grid",
       rows: scouts,
       cols: gear,
-      clues: [mainClue, "Each scout carries exactly one item."],
+      clues,
     },
     answer: { kind: "choice", value: winnerScout },
     vocab_hints: ["clue", "match", "grid", "not", "true", targetItem.toLowerCase()],
     static_hints: {
-      logic_contradiction: `Re-read clue 1: "${mainClue}" Rule out impossible matches.`,
-      logic_missing_constraint: "Every row and column can only have one checkmark.",
-      default: `Mark X and O in the grid for "${mainClue}" to see who gets the ${targetItem}.`,
+      logic_contradiction: `First figure out who has the ${trait}, then match the gear.`,
+      logic_missing_constraint: "Every row and column can only have one O.",
+      default: `Connect the two clues about the ${trait} to mark X and O in the grid.`,
     },
     walkthrough_steps: [
-      `Read clue 1 carefully: "${mainClue}"`,
-      `Rule out ${otherScout} for the ${targetItem} (since each scout carries exactly one item).`,
-      `Only ${winnerScout} is left for the ${targetItem}. Answer: ${winnerScout}.`,
+      step1,
+      step2,
+      `Answer: ${winnerScout}.`,
     ],
   };
 }
@@ -193,9 +296,61 @@ export function generateLogicSequence(cardSeed: string, tier: 1 | 2 | 3 = 1): Ge
   };
 }
 
-export function generateLogicGrid3x3(cardSeed: string, _tier: 1 | 2 | 3 = 1): GeneratorOutput {
-  void _tier;
+export function generateLogicGrid3x3(cardSeed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput {
   const rng = createRng(cardSeed);
+  const trait = CAMP_TRAITS[randInt(rng, 0, CAMP_TRAITS.length - 1)];
+
+  if (tier === 3) {
+    const names = [...GUILD_QUADS[randInt(rng, 0, GUILD_QUADS.length - 1)]];
+    const items = [...ITEM_QUADS[randInt(rng, 0, ITEM_QUADS.length - 1)]];
+    const targetItemIdx = randInt(rng, 0, 3);
+    const decoyIndices = [0, 1, 2, 3].filter((idx) => idx !== targetItemIdx);
+    const targetItem = items[targetItemIdx];
+    const d1 = items[decoyIndices[0]];
+    const d2 = items[decoyIndices[1]];
+    const d3 = items[decoyIndices[2]];
+
+    const ownerIdx = randInt(rng, 0, 3);
+    const otherOwnerIndices = [0, 1, 2, 3].filter((idx) => idx !== ownerIdx);
+    const owner = names[ownerIdx];
+    const p1 = names[otherOwnerIndices[0]];
+    const p2 = names[otherOwnerIndices[1]];
+    const p3 = names[otherOwnerIndices[2]];
+
+    const clue1 = `The member with the ${trait} carries the ${d1}.`;
+    const clue2 = `${p1} has the ${trait}.`;
+    const clue3 = `${p2} carries the ${d2}.`;
+    const clue4 = `${owner} does not carry the ${d3}.`;
+    const clues = [
+      ...shuffleWithRng([clue1, clue2, clue3, clue4], rng),
+      "Each member carries exactly one item.",
+    ];
+
+    return {
+      node_id: "logic-grid-3x3",
+      card_seed: cardSeed,
+      prompt: `Who carries the ${targetItem}? Chain all clues to eliminate impossible matches.`,
+      widget: {
+        kind: "logic_grid",
+        rows: names,
+        cols: items,
+        clues,
+      },
+      answer: { kind: "choice", value: owner },
+      vocab_hints: ["elimination", "constraint", "chain", "row", "column", targetItem.toLowerCase()],
+      static_hints: {
+        logic_contradiction: `Start by matching the ${trait} clues to place the ${d1}.`,
+        logic_missing_constraint: `Once ${d1} and ${d2} are placed, check who cannot hold the ${d3}.`,
+        default: `Lock in ${p1} → ${d1} and ${p2} → ${d2}, then deduce who gets the ${d3}.`,
+      },
+      walkthrough_steps: [
+        `Combine "${clue2}" and "${clue1}" → ${p1} carries the ${d1}.`,
+        `Use "${clue3}" → ${p2} carries the ${d2}.`,
+        `Since ${owner} does not carry the ${d3}, ${p3} must carry the ${d3}. Only ${owner} is left for the ${targetItem}.`,
+      ],
+    };
+  }
+
   const names = [...GUILD_TRIOS[randInt(rng, 0, GUILD_TRIOS.length - 1)]];
   const items = [...ITEM_TRIOS[randInt(rng, 0, ITEM_TRIOS.length - 1)]];
 
@@ -211,17 +366,17 @@ export function generateLogicGrid3x3(cardSeed: string, _tier: 1 | 2 | 3 = 1): Ge
   const otherA = names[otherOwnerIndices[0]];
   const otherB = names[otherOwnerIndices[1]];
 
-  const clueOrder = randInt(rng, 0, 1);
-  const clue1 = `${otherA} carries the ${decoyItemA}.`;
-  const clue2 =
-    randInt(rng, 0, 1) === 0
-      ? `${otherB} does not carry the ${targetItem}.`
-      : `${otherB} carries the ${decoyItemB}.`;
+  const clue1 = `The member with the ${trait} carries the ${decoyItemA}.`;
+  const clue2 = `${otherA} has the ${trait}.`;
+  const clue3 =
+    tier === 2
+      ? `Neither ${otherA} nor ${owner} carries the ${decoyItemB}.`
+      : `${owner} does not carry the ${decoyItemB}.`;
 
-  const clues =
-    clueOrder === 0
-      ? [clue1, clue2, "Each person carries exactly one item."]
-      : [clue2, clue1, "Each person carries exactly one item."];
+  const clues = [
+    ...shuffleWithRng([clue1, clue2, clue3], rng),
+    "Each member carries exactly one item.",
+  ];
 
   return {
     node_id: "logic-grid-3x3",
@@ -243,13 +398,13 @@ export function generateLogicGrid3x3(cardSeed: string, _tier: 1 | 2 | 3 = 1): Ge
       targetItem.toLowerCase(),
     ],
     static_hints: {
-      logic_contradiction: `If ${otherA} has the ${decoyItemA}, cross them out of the ${targetItem} column.`,
-      logic_missing_constraint: `Put an X in the ${targetItem} column for everyone ruled out by the clues.`,
-      default: `Rule out ${otherA} and ${otherB} for the ${targetItem} column first.`,
+      logic_contradiction: `First chain the ${trait} clues to place the ${decoyItemA}.`,
+      logic_missing_constraint: `Put an X in the ${decoyItemB} column for anyone ruled out by the clues.`,
+      default: `Connect "${clue2}" and "${clue1}" first, then place the ${decoyItemB}.`,
     },
     walkthrough_steps: [
-      `Use "${clue1}" to cross ${otherA} out of the ${targetItem} column.`,
-      `Use "${clue2}" to cross ${otherB} out of the ${targetItem} column.`,
+      `Combine "${clue2}" and "${clue1}" → ${otherA} carries the ${decoyItemA}.`,
+      `Use "${clue3}" → ${otherB} must carry the ${decoyItemB}.`,
       `Only ${owner} remains available for the ${targetItem}. Answer: ${owner}.`,
     ],
   };

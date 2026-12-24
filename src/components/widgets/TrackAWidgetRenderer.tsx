@@ -87,6 +87,8 @@ export function TrackAWidgetRenderer({
           widget={widget}
           selectedAnswer={selectedAnswer}
           onSelectAnswer={onSelectAnswer}
+          disabled={disabled}
+          revealState={revealState}
         />
       );
     case "fraction_remainder":

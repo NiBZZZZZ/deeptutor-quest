@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { WidgetPayload } from "@/lib/types";
 
 type LogicGridPayload = Extract<WidgetPayload, { kind: "logic_grid" }>;
@@ -10,14 +10,24 @@ export function LogicDeductionGrid({
   widget,
   selectedAnswer,
   onSelectAnswer,
+  disabled = false,
+  revealState,
 }: {
   widget: LogicGridPayload;
   selectedAnswer?: string;
   onSelectAnswer: (value: string) => void;
+  disabled?: boolean;
+  revealState?: { picked: string; correct: string };
 }) {
   const [marks, setMarks] = useState<Record<string, CellMark>>({});
+  const resetKey = widget.clues.join("||");
+
+  useEffect(() => {
+    setMarks({});
+  }, [resetKey]);
 
   function cycleCell(row: string, col: string) {
+    if (disabled) return;
     const key = `${row}:${col}`;
     const current = marks[key] ?? "";
     const next: CellMark = current === "" ? "X" : current === "X" ? "O" : "";
@@ -60,6 +70,7 @@ export function LogicDeductionGrid({
                     <td key={col} className="border border-slate-200 p-1">
                       <button
                         type="button"
+                        disabled={disabled}
                         onClick={() => cycleCell(row, col)}
                         className={`h-12 w-full rounded-lg text-lg font-bold transition ${
                           mark === "O"
@@ -67,7 +78,7 @@ export function LogicDeductionGrid({
                             : mark === "X"
                               ? "bg-rose-100 text-rose-700"
                               : "bg-slate-50 text-slate-400 hover:bg-slate-100"
-                        }`}
+                        } ${disabled ? "cursor-not-allowed opacity-80" : ""}`}
                       >
                         {mark || "·"}
                       </button>
@@ -86,16 +97,26 @@ export function LogicDeductionGrid({
         </span>
         {widget.rows.map((row) => {
           const isSelected = selectedAnswer === row;
+          const isCorrectReveal = revealState && revealState.correct === row;
+          const isWrongPicked =
+            revealState && revealState.picked === row && revealState.correct !== row;
           return (
             <button
               key={row}
               type="button"
-              onClick={() => onSelectAnswer(row)}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) onSelectAnswer(row);
+              }}
               className={`min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold transition ${
-                isSelected
-                  ? "border-indigo-600 bg-indigo-600 text-white"
-                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-              }`}
+                isCorrectReveal
+                  ? "border-emerald-500 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-200"
+                  : isWrongPicked
+                    ? "border-rose-400 bg-rose-50 text-rose-900"
+                    : isSelected
+                      ? "border-indigo-600 bg-indigo-600 text-white"
+                      : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+              } ${revealState && !isCorrectReveal && !isWrongPicked ? "opacity-50" : ""}`}
             >
               {row}
             </button>
