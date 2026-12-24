@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const PREFERRED_VOICE_NAMES = [
   "Samantha",
@@ -8,6 +8,34 @@ const PREFERRED_VOICE_NAMES = [
   "Microsoft Aria",
   "Karen",
 ];
+
+const MAX_CLIENT_CACHE = 50;
+const clientAudioCache = new Map<string, string>();
+let activeStopFn: (() => void) | null = null;
+
+function getCachedAudioUrl(key: string): string | null {
+  const hit = clientAudioCache.get(key);
+  if (!hit) return null;
+  clientAudioCache.delete(key);
+  clientAudioCache.set(key, hit);
+  return hit;
+}
+
+function setCachedAudioUrl(key: string, url: string): void {
+  if (clientAudioCache.has(key)) {
+    const old = clientAudioCache.get(key);
+    if (old && old !== url) URL.revokeObjectURL(old);
+    clientAudioCache.delete(key);
+  } else if (clientAudioCache.size >= MAX_CLIENT_CACHE) {
+    const oldestKey = clientAudioCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestUrl = clientAudioCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      clientAudioCache.delete(oldestKey);
+    }
+  }
+  clientAudioCache.set(key, url);
+}
 
 function selectPreferredVoice(): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
@@ -40,86 +68,202 @@ export function ReadAloudButton({
   defaultRate?: number;
 }) {
   const normalizedDefault: 0.8 | 1 = defaultRate <= 0.85 ? 0.8 : 1;
-  const [supported, setSupported] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [rate, setRate] = useState<0.8 | 1>(normalizedDefault);
+
   const rateRef = useRef<0.8 | 1>(normalizedDefault);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const spokeBrowserRef = useRef(false);
 
   useEffect(() => {
     rateRef.current = normalizedDefault;
     setRate(normalizedDefault);
   }, [normalizedDefault]);
 
-  useEffect(() => {
-    const isSupported = typeof window !== "undefined" && "speechSynthesis" in window;
-    setSupported(isSupported);
-    if (!isSupported) return;
-
-    // Warm up voice list in browsers that load voices asynchronously.
-    window.speechSynthesis.getVoices();
-    const handleVoicesChanged = () => {
-      window.speechSynthesis.getVoices();
-    };
-    window.speechSynthesis.addEventListener?.("voiceschanged", handleVoicesChanged);
-
+  const stopOwnPlayback = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.onplay = null;
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    if (
+      spokeBrowserRef.current &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
+      window.speechSynthesis.cancel();
+      spokeBrowserRef.current = false;
+    }
+    setLoading(false);
     setSpeaking(false);
+  }, []);
 
-    if (autoPlay && text.trim()) {
+  const speakWithBrowser = useCallback(
+    (sourceText: string, nextRate: 0.8 | 1) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setLoading(false);
+        setSpeaking(false);
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
+        const utterance = new SpeechSynthesisUtterance(sourceText);
         const voice = selectPreferredVoice();
         if (voice) utterance.voice = voice;
         utterance.lang = "en-US";
-        utterance.rate = rateRef.current;
-        utterance.onstart = () => setSpeaking(true);
-        utterance.onend = () => setSpeaking(false);
-        utterance.onerror = () => setSpeaking(false);
+        utterance.rate = nextRate;
+        utterance.onstart = () => {
+          spokeBrowserRef.current = true;
+          setLoading(false);
+          setSpeaking(true);
+        };
+        utterance.onend = () => {
+          spokeBrowserRef.current = false;
+          setSpeaking(false);
+        };
+        utterance.onerror = () => {
+          spokeBrowserRef.current = false;
+          setLoading(false);
+          setSpeaking(false);
+        };
+        spokeBrowserRef.current = true;
         window.speechSynthesis.speak(utterance);
       } catch {
-        // Silently ignore browser autoplay restrictions without console noise.
+        spokeBrowserRef.current = false;
+        setLoading(false);
         setSpeaking(false);
       }
+    },
+    [],
+  );
+
+  const playAudioUrl = useCallback(
+    (url: string, nextRate: 0.8 | 1) => {
+      const audio = new Audio(url);
+      audio.playbackRate = nextRate;
+      audioRef.current = audio;
+
+      audio.onplay = () => {
+        setLoading(false);
+        setSpeaking(true);
+      };
+      audio.onended = () => {
+        setSpeaking(false);
+        if (audioRef.current === audio) audioRef.current = null;
+      };
+      audio.onerror = () => {
+        setLoading(false);
+        setSpeaking(false);
+        if (audioRef.current === audio) audioRef.current = null;
+      };
+
+      audio.play().catch(() => {
+        setLoading(false);
+        setSpeaking(false);
+        if (audioRef.current === audio) audioRef.current = null;
+      });
+    },
+    [],
+  );
+
+  const playDeepgramOrFallback = useCallback(
+    async (sourceText: string, nextRate: 0.8 | 1) => {
+      const trimmed = sourceText.trim();
+      if (!trimmed) return;
+
+      if (activeStopFn && activeStopFn !== stopOwnPlayback) {
+        activeStopFn();
+      }
+      stopOwnPlayback();
+      activeStopFn = stopOwnPlayback;
+
+      const cachedUrl = getCachedAudioUrl(trimmed);
+      if (cachedUrl) {
+        playAudioUrl(cachedUrl, nextRate);
+        return;
+      }
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setLoading(true);
+
+      try {
+        const res = await fetch("/api/tutor/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: trimmed }),
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted) return;
+
+        const contentType = res.headers.get("content-type") || "";
+        if (res.ok && contentType.startsWith("audio/")) {
+          const blob = await res.blob();
+          if (controller.signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          setCachedAudioUrl(trimmed, url);
+          abortRef.current = null;
+          playAudioUrl(url, nextRate);
+          return;
+        }
+
+        abortRef.current = null;
+        speakWithBrowser(trimmed, nextRate);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        abortRef.current = null;
+        speakWithBrowser(trimmed, nextRate);
+      }
+    },
+    [playAudioUrl, speakWithBrowser, stopOwnPlayback],
+  );
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+    }
+
+    if (autoPlay && text.trim()) {
+      void playDeepgramOrFallback(text, rateRef.current);
     }
 
     return () => {
-      window.speechSynthesis.removeEventListener?.("voiceschanged", handleVoicesChanged);
-      window.speechSynthesis.cancel();
+      stopOwnPlayback();
+      if (activeStopFn === stopOwnPlayback) {
+        activeStopFn = null;
+      }
     };
-  }, [text, autoPlay]);
+  }, [text, autoPlay, playDeepgramOrFallback, stopOwnPlayback]);
 
-  if (!supported || !text.trim()) return null;
-
-  function speakText(nextRate: 0.8 | 1) {
-    window.speechSynthesis.cancel();
-    setSpeaking(false);
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = selectPreferredVoice();
-    if (voice) utterance.voice = voice;
-    utterance.lang = "en-US";
-    utterance.rate = nextRate;
-    utterance.onstart = () => setSpeaking(true);
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(utterance);
-  }
+  if (!text.trim()) return null;
 
   function handleToggle() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    if (speaking) {
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
+    if (speaking || loading) {
+      stopOwnPlayback();
       return;
     }
-    speakText(rate);
+    void playDeepgramOrFallback(text, rate);
   }
 
   function handleSpeedToggle() {
     const nextRate: 0.8 | 1 = rate === 1 ? 0.8 : 1;
     rateRef.current = nextRate;
     setRate(nextRate);
-    if (speaking && typeof window !== "undefined" && "speechSynthesis" in window) {
-      speakText(nextRate);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = nextRate;
+    } else if (speaking && spokeBrowserRef.current) {
+      speakWithBrowser(text.trim(), nextRate);
     }
   }
 
@@ -130,8 +274,8 @@ export function ReadAloudButton({
         onClick={handleToggle}
         className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
-        <span aria-hidden="true">{speaking ? "⏹" : "🔊"}</span>
-        {speaking ? "Stop" : label}
+        <span aria-hidden="true">{loading ? "⏳" : speaking ? "⏹" : "🔊"}</span>
+        {loading ? "Loading..." : speaking ? "Stop" : label}
       </button>
       <button
         type="button"
