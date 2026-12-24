@@ -2,62 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePairedChild } from "@/admin/auth";
 import {
   getAllSkillNodes,
+  getAllTrackBCards,
   getTrackAGenerator,
   getTrackBCardFromRegistry,
 } from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
-import { TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
 import { getChildProfile, loadChildProgressMap } from "@/lib/progress-db";
-import type { ArcPhase, ErrorCode, GradeBand, SkillNode, WidgetPayload } from "@/lib/types";
+import { sanitizePublicWidget } from "@/lib/widget-helpers";
+import type { ArcPhase, ErrorCode, GradeBand, SkillNode } from "@/lib/types";
 import { pickNextRecommendedNode } from "@/session/conductor";
 import { computeArcPhase } from "@/session/state-machine";
-
-function sanitizePublicWidget(widget: WidgetPayload): WidgetPayload {
-  if (widget.kind === "variable_lab") {
-    const { winning_var_id: _hiddenWin, ...rest } = widget as WidgetPayload & {
-      winning_var_id?: unknown;
-    };
-    void _hiddenWin;
-    return rest as WidgetPayload;
-  }
-  if (widget.kind === "trust_arena" && widget.hide_bot_type) {
-    const { bot_reactive: _hiddenBot, ...rest } = widget as WidgetPayload & {
-      bot_reactive?: unknown;
-    };
-    void _hiddenBot;
-    return rest as WidgetPayload;
-  }
-  if (widget.kind !== "number_line_bar") return widget;
-  let next = widget;
-  if (widget.hide_max_label) {
-    next = { ...next, max: widget.min + 100 };
-  }
-  if (
-    widget.hidden_segment_index !== undefined &&
-    widget.hidden_segment_index >= 0 &&
-    widget.hidden_segment_index < widget.segments.length
-  ) {
-    const visible = widget.segments.filter(
-      (_, i) => i !== widget.hidden_segment_index,
-    );
-    const placeholder =
-      visible.length > 0
-        ? Math.max(
-            1,
-            Math.round(visible.reduce((acc, val) => acc + val, 0) / visible.length),
-          )
-        : 1;
-    next = {
-      ...next,
-      segments: widget.segments.map((val, i) =>
-        i === widget.hidden_segment_index ? placeholder : val,
-      ),
-    };
-  }
-  return next;
-}
 
 export async function GET(req: NextRequest) {
   try {
@@ -200,7 +156,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (requestedCardSeed) {
-      const exactTrackB = TRACK_B_CARDS.find(
+      const exactTrackB = getAllTrackBCards().find(
         (c) => c.card_seed === requestedCardSeed,
       );
       if (exactTrackB && exactTrackB.node_id !== node.id) {

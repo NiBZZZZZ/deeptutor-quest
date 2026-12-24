@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildCardReadAloudText } from "@/lib/read-aloud-text";
+import {
+  getExtraWrittenWidgetPrompt,
+  sanitizePublicWidget,
+  widgetHasDedicatedInput,
+  widgetIsTapOnly,
+} from "@/lib/widget-helpers";
 
 describe("buildCardReadAloudText", () => {
   it("includes Track A prompt and logic_grid clues", () => {
@@ -110,5 +116,95 @@ describe("buildCardReadAloudText", () => {
     expect(text).toBe(
       "The bench is green. Stamp each statement. Statement 1: It is painted green. Statement 2: Green is the best color.",
     );
+  });
+
+  it("includes rookie_bot problem_prompt in Read Aloud text", () => {
+    const text = buildCardReadAloudText({
+      track: "A",
+      prompt: "Rookie Bot made exactly ONE mistake below. Which step has the bug?",
+      widget: {
+        kind: "rookie_bot",
+        problem_prompt: "Solve 34 + 19.",
+        rookie_steps: [{ step_num: 1, text: "30 + 10 = 40" }],
+        choices: ["Step 1"],
+        prompt: "Rookie Bot made exactly ONE mistake below. Which step has the bug?",
+      },
+    });
+    expect(text).toBe(
+      "Rookie Bot made exactly ONE mistake below. Which step has the bug? Solve 34 + 19.",
+    );
+  });
+});
+
+describe("widget-helpers", () => {
+  it("returns extra written prompt only for widgets that do not render their own prompt", () => {
+    expect(
+      getExtraWrittenWidgetPrompt("Find the answer.", {
+        kind: "robot_grid",
+        size: 3,
+        walls: [],
+        start: { row: 0, col: 0, dir: "E" },
+        goal: { row: 2, col: 2 },
+        commands: ["R"],
+        choices: ["A", "B"],
+        prompt: "Watch where the bot turns.",
+      }),
+    ).toBe("Watch where the bot turns.");
+
+    expect(
+      getExtraWrittenWidgetPrompt("Find the answer.", {
+        kind: "ten_frame",
+        mode: "bonds",
+        filled: 6,
+        target: 10,
+        prompt: "Fill the empty spots.",
+      }),
+    ).toBeNull();
+  });
+
+  it("classifies K-12 choice widgets as dedicated input and tap-only", () => {
+    const tenFrameWithChoices = {
+      kind: "ten_frame" as const,
+      mode: "pattern" as const,
+      pattern_items: ["⭐", "🌙"],
+      choices: ["⭐", "🌙"],
+      prompt: "What comes next?",
+    };
+    const tenFrameOpen = {
+      kind: "ten_frame" as const,
+      mode: "bonds" as const,
+      filled: 4,
+      target: 10,
+      prompt: "Fill to 10.",
+    };
+    expect(widgetHasDedicatedInput(tenFrameWithChoices)).toBe(true);
+    expect(widgetIsTapOnly(tenFrameWithChoices)).toBe(true);
+    expect(widgetHasDedicatedInput(tenFrameOpen)).toBe(false);
+    expect(widgetIsTapOnly(tenFrameOpen)).toBe(false);
+  });
+
+  it("sanitizes number_line_bar max without stripping trust_arena bot_rules", () => {
+    const bar = sanitizePublicWidget({
+      kind: "number_line_bar",
+      min: 10,
+      max: 50,
+      step: 10,
+      segments: [20, 20],
+      hide_max_label: true,
+      prompt: "Find the total.",
+    });
+    expect(bar.kind === "number_line_bar" && bar.max).toBe(110);
+
+    const trust = sanitizePublicWidget({
+      kind: "trust_arena",
+      mode: "deduce_bot",
+      rounds: 5,
+      hide_bot_type: true,
+      payoffs: { cc: 3, cd: 0, dc: 5, dd: 1 },
+      bot_rules: { start: "C", after_c: "C", after_d: "D" },
+      choices: ["Copycat", "Cheater"],
+      prompt: "Which bot is this?",
+    });
+    expect(trust.kind === "trust_arena" && trust.bot_rules?.start).toBe("C");
   });
 });

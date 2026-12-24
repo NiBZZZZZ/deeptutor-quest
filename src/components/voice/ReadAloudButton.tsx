@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const PREFERRED_VOICE_NAMES = [
   "Samantha",
@@ -43,6 +43,12 @@ export function ReadAloudButton({
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [rate, setRate] = useState<0.8 | 1>(normalizedDefault);
+  const rateRef = useRef<0.8 | 1>(normalizedDefault);
+
+  useEffect(() => {
+    rateRef.current = normalizedDefault;
+    setRate(normalizedDefault);
+  }, [normalizedDefault]);
 
   useEffect(() => {
     const isSupported = typeof window !== "undefined" && "speechSynthesis" in window;
@@ -56,6 +62,8 @@ export function ReadAloudButton({
     };
     window.speechSynthesis.addEventListener?.("voiceschanged", handleVoicesChanged);
 
+    setSpeaking(false);
+
     if (autoPlay && text.trim()) {
       try {
         window.speechSynthesis.cancel();
@@ -63,10 +71,10 @@ export function ReadAloudButton({
         const voice = selectPreferredVoice();
         if (voice) utterance.voice = voice;
         utterance.lang = "en-US";
-        utterance.rate = normalizedDefault;
+        utterance.rate = rateRef.current;
+        utterance.onstart = () => setSpeaking(true);
         utterance.onend = () => setSpeaking(false);
         utterance.onerror = () => setSpeaking(false);
-        setSpeaking(true);
         window.speechSynthesis.speak(utterance);
       } catch {
         // Silently ignore browser autoplay restrictions without console noise.
@@ -78,20 +86,21 @@ export function ReadAloudButton({
       window.speechSynthesis.removeEventListener?.("voiceschanged", handleVoicesChanged);
       window.speechSynthesis.cancel();
     };
-  }, [text, autoPlay, normalizedDefault]);
+  }, [text, autoPlay]);
 
   if (!supported || !text.trim()) return null;
 
   function speakText(nextRate: 0.8 | 1) {
     window.speechSynthesis.cancel();
+    setSpeaking(false);
     const utterance = new SpeechSynthesisUtterance(text);
     const voice = selectPreferredVoice();
     if (voice) utterance.voice = voice;
     utterance.lang = "en-US";
     utterance.rate = nextRate;
+    utterance.onstart = () => setSpeaking(true);
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
-    setSpeaking(true);
     window.speechSynthesis.speak(utterance);
   }
 
@@ -107,6 +116,7 @@ export function ReadAloudButton({
 
   function handleSpeedToggle() {
     const nextRate: 0.8 | 1 = rate === 1 ? 0.8 : 1;
+    rateRef.current = nextRate;
     setRate(nextRate);
     if (speaking && typeof window !== "undefined" && "speechSynthesis" in window) {
       speakText(nextRate);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { lookupGlossaryWord } from "@/curriculum/glossary";
 
 interface GlossaryEntry {
@@ -11,12 +11,18 @@ interface GlossaryEntry {
 export function InteractivePassage({ passage }: { passage: string }) {
   const [selected, setSelected] = useState<GlossaryEntry | null>(null);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const spokeGlossaryRef = useRef(false);
 
   useEffect(() => {
     setSpeechSupported(typeof window !== "undefined" && "speechSynthesis" in window);
     return () => {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      if (
+        spokeGlossaryRef.current &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window
+      ) {
         window.speechSynthesis.cancel();
+        spokeGlossaryRef.current = false;
       }
     };
   }, []);
@@ -35,12 +41,24 @@ export function InteractivePassage({ passage }: { passage: string }) {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(`${entry.term}. ${entry.definition}`);
     utterance.rate = 0.95;
+    utterance.onend = () => {
+      spokeGlossaryRef.current = false;
+    };
+    utterance.onerror = () => {
+      spokeGlossaryRef.current = false;
+    };
+    spokeGlossaryRef.current = true;
     window.speechSynthesis.speak(utterance);
   }
 
   function handleClose() {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (
+      spokeGlossaryRef.current &&
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
       window.speechSynthesis.cancel();
+      spokeGlossaryRef.current = false;
     }
     setSelected(null);
   }

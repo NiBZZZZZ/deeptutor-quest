@@ -25,6 +25,8 @@ export function FractionRemainderSlots({
   const widgetKey = `${widget.mode}|${widget.prompt}|${widget.charged ?? ""}|${widget.total ?? ""}`;
 
   useEffect(() => {
+    setFirst("");
+    setSecond("");
     setHighlighted(new Set());
     setCrateCount(0);
   }, [widgetKey]);

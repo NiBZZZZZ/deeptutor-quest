@@ -15,6 +15,7 @@ import {
   loadChildProgressMap,
   saveNodeProgress,
 } from "@/lib/progress-db";
+import { sanitizePublicWidget } from "@/lib/widget-helpers";
 import { gradeBandRange, type GradeBand, type SkillNode } from "@/lib/types";
 import { buildQuestMapView } from "@/session/quest-map";
 
@@ -129,7 +130,7 @@ export async function GET(req: NextRequest) {
           track: node.track,
           card_seed,
           prompt: generated.prompt,
-          widget: generated.widget,
+          widget: sanitizePublicWidget(generated.widget),
         };
       }
 
@@ -146,6 +147,18 @@ export async function GET(req: NextRequest) {
         sentences: card.sentences,
         prompt: card.prompt,
         vocab_hints: card.vocab_hints,
+        ...(card.card_mode ? { card_mode: card.card_mode } : {}),
+        ...(card.source_log ? { source_log: card.source_log } : {}),
+        ...(card.statements
+          ? { statements: card.statements.map(({ text }) => ({ text })) }
+          : {}),
+        ...(card.weasel_options ? { weasel_options: card.weasel_options } : {}),
+        ...(card.steelman_choices ? { steelman_choices: card.steelman_choices } : {}),
+        ...(card.audience_a ? { audience_a: card.audience_a } : {}),
+        ...(card.audience_b ? { audience_b: card.audience_b } : {}),
+        ...(card.left_pole ? { left_pole: card.left_pole } : {}),
+        ...(card.right_pole ? { right_pole: card.right_pole } : {}),
+        ...(card.if_stretch ? { if_stretch: card.if_stretch } : {}),
       };
       return {
         node_id: node.id,
@@ -236,11 +249,14 @@ export async function POST(req: NextRequest) {
         const card = getTrackBCardFromRegistry(node.id, submitted.card_seed);
         if (!card) continue;
         const raw = submitted.answer.trim();
-        if (
+        const isCorrectTrackB =
           raw !== "" &&
-          card.correct_sentence_index !== undefined &&
-          Number(raw) === card.correct_sentence_index
-        ) {
+          (card.correct_sentence_index !== undefined
+            ? Number(raw) === card.correct_sentence_index
+            : raw.length >= 20 ||
+              (raw.length >= 12 &&
+                /\b(because|since|clue|shows|prove|evidence|better|safer)\b/i.test(raw)));
+        if (isCorrectTrackB) {
           correctNodes.add(node.id);
           if (node.difficulty_band > placedLevel) {
             placedLevel = node.difficulty_band;
@@ -352,7 +368,7 @@ export async function POST(req: NextRequest) {
     const questMap = buildQuestMapView(nodes, progressMap, new Date(), learnerBand);
     const unlockedNodes = questMap
       .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
-      .map((n) => n.id);
+      .map((n) => ({ id: n.id, title: n.title }));
 
     return NextResponse.json({
       band: learnerBand,

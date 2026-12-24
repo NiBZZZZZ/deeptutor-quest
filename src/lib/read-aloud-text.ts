@@ -15,6 +15,13 @@ export function buildCardReadAloudText(input: {
       parts.push(`Clues: ${widget.clues.join(" ")}`);
     }
 
+    if (widget?.kind === "rookie_bot" && widget.problem_prompt?.trim()) {
+      const problemPrompt = widget.problem_prompt.trim();
+      if (!basePrompt.includes(problemPrompt)) {
+        parts.push(problemPrompt);
+      }
+    }
+
     if (
       widget &&
       "prompt" in widget &&

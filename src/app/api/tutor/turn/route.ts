@@ -7,11 +7,11 @@ import {
 } from "@/admin/caps";
 import {
   getAllSkillNodes,
+  getAllTrackBCards,
   getTrackAGenerator,
   getTrackBCardFromRegistry,
 } from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
-import { TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { runDebateChallenger, runSocraticCoach } from "@/eval/coach";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import { gradeTrackBRubric } from "@/eval/rubric";
@@ -504,7 +504,7 @@ export async function POST(req: NextRequest) {
     const progressNode = bossTargetNode ?? node;
 
     if (!isTrackAEval) {
-      const exactTrackB = TRACK_B_CARDS.find(
+      const exactTrackB = getAllTrackBCards().find(
         (c) => c.card_seed === input.card_seed,
       );
       if (exactTrackB && exactTrackB.node_id !== node.id) {

@@ -12,41 +12,17 @@ import { RubricChecklist } from "@/components/track-b/RubricChecklist";
 import { ScaffoldedResponse } from "@/components/track-b/ScaffoldedResponse";
 import { PushToTalkInput } from "@/components/voice/PushToTalkInput";
 import { ReadAloudButton } from "@/components/voice/ReadAloudButton";
-import {
-  BinaryBeaconWidget,
-  CubeNetWidget,
-  RadarGridWidget,
-  SwitchTrackWidget,
-} from "@/components/widgets/BebrasWidgets";
-import { BalanceScale } from "@/components/widgets/BalanceScale";
-import {
-  RuleCardsWidget,
-  TruthIslandWidget,
-  VennLogicWidget,
-} from "@/components/widgets/CriticalThinkingWidgets";
-import { FermiBuilderWidget } from "@/components/widgets/FermiBuilderWidget";
-import { FractionRemainderSlots } from "@/components/widgets/FractionRemainderSlots";
-import { LogicDeductionGrid } from "@/components/widgets/LogicDeductionGrid";
-import { NumberLineBarModel } from "@/components/widgets/NumberLineBarModel";
-import { RealWorldWidget } from "@/components/widgets/RealWorldWidget";
-import { RobotGridWidget } from "@/components/widgets/RobotGridWidget";
 import { ScratchpadCanvas } from "@/components/widgets/ScratchpadCanvas";
-import {
-  ConstraintForgeWidget,
-  OddsCompareWidget,
-  PipelineFlowWidget,
-  RookieBotWidget,
-  TaskDagWidget,
-} from "@/components/widgets/SystemsWidgets";
-import {
-  LogicCircuitWidget,
-  TrustArenaWidget,
-  VariableLabWidget,
-} from "@/components/widgets/SimulationWidgets";
+import { TrackAWidgetRenderer } from "@/components/widgets/TrackAWidgetRenderer";
 import { VisualWalkthrough } from "@/components/widgets/VisualWalkthrough";
 import { getAllSkillNodes } from "@/curriculum/registry";
 import { SKIN_LEXICON, THEMES } from "@/curriculum/themes";
 import { buildCardReadAloudText } from "@/lib/read-aloud-text";
+import {
+  getExtraWrittenWidgetPrompt,
+  widgetHasDedicatedInput,
+  widgetIsTapOnly,
+} from "@/lib/widget-helpers";
 import {
   ageBandToGradeBand,
   gradeBandToDefaultSkin,
@@ -60,28 +36,6 @@ import {
 import { buildQuestMapView, type QuestMapNodeView } from "@/session/quest-map";
 import { getRankForXp } from "@/session/ranks";
 
-const TenFrameWidget = dynamic(
-  () => import("@/components/widgets/K12Widgets").then((m) => m.TenFrameWidget),
-  { ssr: false },
-);
-const CoordinatePlotterWidget = dynamic(
-  () =>
-    import("@/components/widgets/K12Widgets").then(
-      (m) => m.CoordinatePlotterWidget,
-    ),
-  { ssr: false },
-);
-const CodeTraceWidget = dynamic(
-  () => import("@/components/widgets/K12Widgets").then((m) => m.CodeTraceWidget),
-  { ssr: false },
-);
-const DataDistributionWidget = dynamic(
-  () =>
-    import("@/components/widgets/K12Widgets").then(
-      (m) => m.DataDistributionWidget,
-    ),
-  { ssr: false },
-);
 const MathKeypad = dynamic(
   () => import("@/components/widgets/MathKeypad").then((m) => m.MathKeypad),
   { ssr: false },
@@ -186,6 +140,8 @@ export default function PlayPage() {
   // Progression & UI feedback
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
   const lastWrongAtRef = useRef<number>(0);
+  const loadSeqRef = useRef(0);
+  const [cardError, setCardError] = useState<string | null>(null);
   const [rushNudge, setRushNudge] = useState<string | null>(null);
   const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
   const [sessionSolvedCount, setSessionSolvedCount] = useState<number>(0);
@@ -263,22 +219,47 @@ export default function PlayPage() {
   }
 
   async function startGauntlet() {
+    const seq = ++loadSeqRef.current;
     setGauntletActive(true);
     setGauntletDomains([]);
     setGauntletScore(0);
     setGauntletSummary(null);
     setViewMode("play");
+    setCardError(null);
+    setIsBossAttempt(false);
+    setActiveMode("solve");
+    setBossBlocked(false);
+    setRushNudge(null);
     setSolved(false);
     setFeedback(null);
+    setRubricResult(null);
+    setWalkthrough(false);
+    setWalkthroughSteps([]);
+    setCanonicalAnswer(undefined);
+    setHintCount(0);
+    setAttemptCount(0);
+    setConfidence(undefined);
+    setSteelmanCleared(false);
+    setDebateRound(1);
+    setDebateObjection(null);
     setAnswer("");
     try {
       const res = await fetch("/api/session/next-card?mode=gauntlet");
-      if (!res.ok) return;
+      if (seq !== loadSeqRef.current) return;
+      if (!res.ok) {
+        setCardError("Couldn't load the next problem. Tap Try Again.");
+        setGauntletActive(false);
+        return;
+      }
       const data = (await res.json()) as ActiveCardResponse;
+      if (seq !== loadSeqRef.current) return;
       setActiveCard(data);
       setActiveNodeId(data.node.id);
     } catch {
-      setGauntletActive(false);
+      if (seq === loadSeqRef.current) {
+        setCardError("Couldn't load the next problem. Tap Try Again.");
+        setGauntletActive(false);
+      }
     }
   }
 
@@ -320,12 +301,16 @@ export default function PlayPage() {
       challengeId?: string;
       preserveReflectionTag?: boolean;
       resetShields?: boolean;
+      mapNodesOverride?: QuestMapNodeView[];
     },
   ) {
+    const seq = ++loadSeqRef.current;
     const bossMode = opts?.bossMode ?? false;
     const mode = opts?.mode ?? "solve";
     const resetShields = opts?.resetShields ?? true;
 
+    setGauntletActive(false);
+    setCardError(null);
     setActiveNodeId(nodeId);
     setViewMode("play");
     setAnswer("");
@@ -343,6 +328,7 @@ export default function PlayPage() {
     setSolved(false);
     setWalkthrough(false);
     setBossBlocked(false);
+    setRushNudge(null);
     setChallengeSentMsg(null);
     setActiveChallengeId(opts?.challengeId ?? null);
     setSteelmanCleared(false);
@@ -363,7 +349,8 @@ export default function PlayPage() {
     setNewlyUnlocked([]);
     setStepDownNodeId(null);
 
-    const mapEntry = mapNodes.find((n) => n.id === nodeId);
+    const sourceMapNodes = opts?.mapNodesOverride ?? mapNodes;
+    const mapEntry = sourceMapNodes.find((n) => n.id === nodeId);
     if (mapEntry && mapEntry.status !== "locked") {
       setNodeProgress({
         status: mapEntry.status,
@@ -388,11 +375,22 @@ export default function PlayPage() {
       query.set("tier", mapEntry.streak >= 6 ? "3" : "2");
     }
 
-    const res = await fetch(`/api/session/next-card?${query.toString()}`);
-    if (!res.ok) return;
-    const data = (await res.json()) as ActiveCardResponse;
-    setActiveCard(data);
-    if (data.card_mode === "teach_rookie") setActiveMode("teach_rookie");
+    try {
+      const res = await fetch(`/api/session/next-card?${query.toString()}`);
+      if (seq !== loadSeqRef.current) return;
+      if (!res.ok) {
+        setCardError("Couldn't load the next problem. Tap Try Again.");
+        return;
+      }
+      const data = (await res.json()) as ActiveCardResponse;
+      if (seq !== loadSeqRef.current) return;
+      setActiveCard(data);
+      if (data.card_mode === "teach_rookie") setActiveMode("teach_rookie");
+    } catch {
+      if (seq === loadSeqRef.current) {
+        setCardError("Couldn't load the next problem. Tap Try Again.");
+      }
+    }
   }
 
   function startSession(childProfile?: ChildProfile | null) {
@@ -431,6 +429,7 @@ export default function PlayPage() {
               bossMode: data.recommended_mode === "boss",
               bossShieldIndex: data.recommended_mode === "boss" ? 1 : undefined,
               mode: data.recommended_mode === "recharge" ? "recharge" : "solve",
+              mapNodesOverride: data.quest_map,
             });
           } else {
             void loadCard(NODES[0].id);
@@ -789,8 +788,21 @@ export default function PlayPage() {
               setActiveNodeId(nextData.node.id);
               setAnswer("");
               setFeedback(null);
+              setRubricResult(null);
               setSolved(false);
               setWalkthrough(false);
+              setWalkthroughSteps([]);
+              setCanonicalAnswer(undefined);
+              setHintCount(0);
+              setAttemptCount(0);
+              setConfidence(undefined);
+              setSteelmanCleared(false);
+              setDebateRound(1);
+              setDebateObjection(null);
+              setIsBossAttempt(false);
+              setActiveMode("solve");
+              setBossBlocked(false);
+              setRushNudge(null);
               return;
             }
           } else {
@@ -951,71 +963,13 @@ export default function PlayPage() {
   const activeMapNode = mapNodes.find((n) => n.id === activeNodeId);
   const activeWidget = activeCard?.widget;
   const wKind = activeWidget?.kind;
-  const k12HasChoices = Boolean(
-    activeWidget &&
-      (wKind === "ten_frame" ||
-        wKind === "coordinate_plotter" ||
-        wKind === "code_trace_debugger" ||
-        wKind === "data_distribution_lab") &&
-      "choices" in activeWidget &&
-      activeWidget.choices &&
-      activeWidget.choices.length > 0,
-  );
   const hasDedicatedInput = Boolean(
     activeCard &&
-      (activeCard.track === "B" ||
-        k12HasChoices ||
-        wKind === "fraction_remainder" ||
-        wKind === "logic_grid" ||
-        wKind === "robot_grid" ||
-        wKind === "rule_cards" ||
-        wKind === "truth_island" ||
-        wKind === "venn_logic" ||
-        wKind === "odds_compare" ||
-        wKind === "constraint_forge" ||
-        wKind === "rookie_bot" ||
-        wKind === "fermi_builder" ||
-        wKind === "cube_net" ||
-        wKind === "switch_track" ||
-        wKind === "radar_mines" ||
-        wKind === "logic_circuit" ||
-        wKind === "trust_arena" ||
-        wKind === "variable_lab" ||
-        (activeWidget?.kind === "binary_beacon" && activeWidget.mode === "parity_glitch") ||
-        (activeWidget?.kind === "real_world_card" &&
-          (activeWidget.variant === "deal_compare" ||
-            activeWidget.variant === "growth_race" ||
-            activeWidget.variant === "sneaky_chart" ||
-            activeWidget.variant === "feed_sim")) ||
-        (activeWidget?.kind === "pipeline_flow" && Boolean(activeWidget.choices?.length)) ||
-        (activeWidget?.kind === "task_dag" && Boolean(activeWidget.choices?.length))),
+      (activeCard.track === "B" || widgetHasDedicatedInput(activeWidget)),
   );
   const isTapOnlyWidget = Boolean(
     activeCard &&
-      (k12HasChoices ||
-        wKind === "logic_grid" ||
-        wKind === "robot_grid" ||
-        wKind === "rule_cards" ||
-        wKind === "truth_island" ||
-        wKind === "venn_logic" ||
-        wKind === "odds_compare" ||
-        wKind === "constraint_forge" ||
-        wKind === "rookie_bot" ||
-        wKind === "fermi_builder" ||
-        wKind === "cube_net" ||
-        wKind === "switch_track" ||
-        wKind === "radar_mines" ||
-        wKind === "logic_circuit" ||
-        wKind === "trust_arena" ||
-        wKind === "variable_lab" ||
-        (activeWidget?.kind === "binary_beacon" && activeWidget.mode === "parity_glitch") ||
-        (activeWidget?.kind === "real_world_card" &&
-          (activeWidget.variant === "deal_compare" ||
-            activeWidget.variant === "growth_race" ||
-            activeWidget.variant === "sneaky_chart" ||
-            activeWidget.variant === "feed_sim")) ||
-        (activeWidget?.kind === "pipeline_flow" && Boolean(activeWidget.choices?.length)) ||
-        (activeWidget?.kind === "task_dag" && Boolean(activeWidget.choices?.length)) ||
+      (widgetIsTapOnly(activeWidget) ||
         (activeCard.track === "B" &&
           (activeCard.card?.rung === 1 ||
             activeCard.card?.card_mode === "stamp_sort" ||
@@ -1033,6 +987,12 @@ export default function PlayPage() {
   const rank = getRankForXp(activeChild?.xp ?? 0, activeChild?.theme ?? "anime_guild");
   const hasSiblings = children.length > 1;
   const pendingMission = missions.find((m) => m.status === "pending");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.scrollTo(0, 0);
+    }
+  }, [activeCard?.card_seed, viewMode, showPlacement, placementIdx]);
 
   if (authState === "loading") {
     return (
@@ -1242,67 +1202,53 @@ export default function PlayPage() {
                   </button>
                 </div>
               </div>
-              <h1 className="text-xl font-bold text-slate-900">{currentPlacementCard.prompt}</h1>
+              <div className="space-y-2 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
+                    Question
+                  </p>
+                  <ReadAloudButton
+                    autoPlay={autoReadAloud}
+                    defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
+                    text={buildCardReadAloudText({
+                      track: currentPlacementCard.track,
+                      prompt: currentPlacementCard.prompt,
+                      widget: currentPlacementCard.widget,
+                      card: currentPlacementCard.card,
+                    })}
+                  />
+                </div>
+                <h1 className="text-lg font-extrabold leading-snug text-slate-950 sm:text-xl">
+                  {currentPlacementCard.track === "A"
+                    ? currentPlacementCard.prompt
+                    : (currentPlacementCard.card?.prompt ?? currentPlacementCard.prompt)}
+                </h1>
+                {currentPlacementCard.track === "A" &&
+                  getExtraWrittenWidgetPrompt(
+                    currentPlacementCard.prompt,
+                    currentPlacementCard.widget,
+                  ) && (
+                    <p className="text-sm font-semibold leading-relaxed text-indigo-950 sm:text-base">
+                      {getExtraWrittenWidgetPrompt(
+                        currentPlacementCard.prompt,
+                        currentPlacementCard.widget,
+                      )}
+                    </p>
+                  )}
+              </div>
 
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "number_line_bar" && (
-                  <NumberLineBarModel widget={currentPlacementCard.widget} />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "logic_grid" && (
-                  <LogicDeductionGrid
-                    widget={currentPlacementCard.widget}
-                    selectedAnswer={placementCurrentAnswer}
-                    onSelectAnswer={setPlacementCurrentAnswer}
-                  />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "fraction_remainder" && (
-                  <FractionRemainderSlots
-                    key={currentPlacementCard.card_seed}
-                    widget={currentPlacementCard.widget}
-                    onChangeValue={setPlacementCurrentAnswer}
-                    onSubmit={() => void handleNextPlacementCard()}
-                  />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "balance_scale" && (
-                  <BalanceScale widget={currentPlacementCard.widget} />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "ten_frame" && (
-                  <TenFrameWidget
-                    key={currentPlacementCard.card_seed}
-                    {...currentPlacementCard.widget}
-                    onSelectChoice={setPlacementCurrentAnswer}
-                  />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "coordinate_plotter" && (
-                  <CoordinatePlotterWidget
-                    key={currentPlacementCard.card_seed}
-                    {...currentPlacementCard.widget}
-                    onSelectChoice={setPlacementCurrentAnswer}
-                  />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "code_trace_debugger" && (
-                  <CodeTraceWidget
-                    key={currentPlacementCard.card_seed}
-                    {...currentPlacementCard.widget}
-                    onSelectChoice={setPlacementCurrentAnswer}
-                  />
-                )}
-              {currentPlacementCard.track === "A" &&
-                currentPlacementCard.widget?.kind === "data_distribution_lab" && (
-                  <DataDistributionWidget
-                    key={currentPlacementCard.card_seed}
-                    {...currentPlacementCard.widget}
-                    onSelectChoice={setPlacementCurrentAnswer}
-                  />
-                )}
+              {currentPlacementCard.track === "A" && currentPlacementCard.widget && (
+                <TrackAWidgetRenderer
+                  cardSeed={currentPlacementCard.card_seed}
+                  widget={currentPlacementCard.widget}
+                  selectedAnswer={placementCurrentAnswer}
+                  onSelectAnswer={setPlacementCurrentAnswer}
+                  onSubmit={() => void handleNextPlacementCard()}
+                />
+              )}
               {currentPlacementCard.track === "B" && currentPlacementCard.card && (
                 <ScaffoldedResponse
+                  key={currentPlacementCard.card_seed}
                   card={currentPlacementCard.card}
                   value={placementCurrentAnswer}
                   onChange={setPlacementCurrentAnswer}
@@ -1312,14 +1258,7 @@ export default function PlayPage() {
 
               <div className="flex flex-wrap gap-3">
                 {currentPlacementCard.track === "A" &&
-                  currentPlacementCard.widget?.kind !== "logic_grid" &&
-                  currentPlacementCard.widget?.kind !== "fraction_remainder" &&
-                  !(
-                    currentPlacementCard.widget &&
-                    "choices" in currentPlacementCard.widget &&
-                    currentPlacementCard.widget.choices &&
-                    currentPlacementCard.widget.choices.length > 0
-                  ) && (
+                  !widgetHasDedicatedInput(currentPlacementCard.widget) && (
                     <input
                       type="text"
                       value={placementCurrentAnswer}
@@ -1580,23 +1519,10 @@ export default function PlayPage() {
                       </span>
                     )}
                 </div>
-                <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
-                  {activeCard.track === "A" ? activeCard.prompt : activeCard.card?.prompt}
-                </h1>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <ReadAloudButton
-                  autoPlay={autoReadAloud}
-                  defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
-                  text={buildCardReadAloudText({
-                    track: activeCard.track,
-                    prompt: activeCard.prompt,
-                    widget: activeCard.widget,
-                    card: activeCard.card,
-                  })}
-                />
-                {!isBossAttempt && activeCard.track === "A" && activeMode !== "teach_rookie" && (
+                {!isBossAttempt && !gauntletActive && activeCard.track === "A" && activeMode !== "teach_rookie" && (
                   <button
                     type="button"
                     onClick={() =>
@@ -1610,7 +1536,7 @@ export default function PlayPage() {
                     🤖 Teach Bot
                   </button>
                 )}
-                {!isBossAttempt && (
+                {!isBossAttempt && !gauntletActive && (
                   <button
                     type="button"
                     onClick={() =>
@@ -1627,199 +1553,55 @@ export default function PlayPage() {
               </div>
             </div>
 
+            {cardError && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-900">
+                <span>{cardError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadCard(activeNodeId, { mode: activeMode })}
+                  className="min-h-11 rounded-xl bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700"
+                >
+                  Try Again
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
+                  Question
+                </p>
+                <ReadAloudButton
+                  autoPlay={autoReadAloud && !showPlacement && viewMode === "play"}
+                  defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
+                  text={buildCardReadAloudText({
+                    track: activeCard.track,
+                    prompt: activeCard.prompt,
+                    widget: activeCard.widget,
+                    card: activeCard.card,
+                  })}
+                />
+              </div>
+              <h1 className="text-lg font-extrabold leading-snug text-slate-950 sm:text-xl">
+                {activeCard.track === "A" ? activeCard.prompt : activeCard.card?.prompt}
+              </h1>
+              {activeCard.track === "A" &&
+                getExtraWrittenWidgetPrompt(activeCard.prompt, activeCard.widget) && (
+                  <p className="text-sm font-semibold leading-relaxed text-indigo-950 sm:text-base">
+                    {getExtraWrittenWidgetPrompt(activeCard.prompt, activeCard.widget)}
+                  </p>
+                )}
+            </div>
+
             {/* Track A Widgets */}
-            {activeCard.track === "A" && wKind === "number_line_bar" && (
-              <NumberLineBarModel key={activeCard.card_seed} widget={activeCard.widget as Extract<WidgetPayload, { kind: "number_line_bar" }>} />
-            )}
-            {activeCard.track === "A" && wKind === "logic_grid" && (
-              <LogicDeductionGrid
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "logic_grid" }>}
+            {activeCard.track === "A" && activeCard.widget && (
+              <TrackAWidgetRenderer
+                cardSeed={activeCard.card_seed}
+                widget={activeCard.widget}
                 selectedAnswer={answer}
                 onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "fraction_remainder" && (
-              <FractionRemainderSlots
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "fraction_remainder" }>}
-                onChangeValue={setAnswer}
                 onSubmit={() => void submitAnswer(answer, "text")}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "balance_scale" && (
-              <BalanceScale key={activeCard.card_seed} widget={activeCard.widget as Extract<WidgetPayload, { kind: "balance_scale" }>} />
-            )}
-            {activeCard.track === "A" && wKind === "robot_grid" && (
-              <RobotGridWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "robot_grid" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
                 replayMode={solved || walkthrough}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "real_world_card" && (
-              <RealWorldWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "real_world_card" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "rule_cards" && (
-              <RuleCardsWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "rule_cards" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "truth_island" && (
-              <TruthIslandWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "truth_island" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "venn_logic" && (
-              <VennLogicWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "venn_logic" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "pipeline_flow" && (
-              <PipelineFlowWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "pipeline_flow" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "odds_compare" && (
-              <OddsCompareWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "odds_compare" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "constraint_forge" && (
-              <ConstraintForgeWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "constraint_forge" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "task_dag" && (
-              <TaskDagWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "task_dag" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "rookie_bot" && (
-              <RookieBotWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "rookie_bot" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "fermi_builder" && (
-              <FermiBuilderWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "fermi_builder" }>}
-                onChangeValue={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "cube_net" && (
-              <CubeNetWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "cube_net" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "binary_beacon" && (
-              <BinaryBeaconWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "binary_beacon" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "switch_track" && (
-              <SwitchTrackWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "switch_track" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "radar_mines" && (
-              <RadarGridWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "radar_mines" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "logic_circuit" && (
-              <LogicCircuitWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "logic_circuit" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "trust_arena" && (
-              <TrustArenaWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "trust_arena" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "variable_lab" && (
-              <VariableLabWidget
-                key={activeCard.card_seed}
-                widget={activeCard.widget as Extract<WidgetPayload, { kind: "variable_lab" }>}
-                selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "ten_frame" && (
-              <TenFrameWidget
-                key={activeCard.card_seed}
-                {...(activeCard.widget as Extract<WidgetPayload, { kind: "ten_frame" }>)}
-                onSelectChoice={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "coordinate_plotter" && (
-              <CoordinatePlotterWidget
-                key={activeCard.card_seed}
-                {...(activeCard.widget as Extract<WidgetPayload, { kind: "coordinate_plotter" }>)}
-                onSelectChoice={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "code_trace_debugger" && (
-              <CodeTraceWidget
-                key={activeCard.card_seed}
-                {...(activeCard.widget as Extract<WidgetPayload, { kind: "code_trace_debugger" }>)}
-                onSelectChoice={setAnswer}
-              />
-            )}
-            {activeCard.track === "A" && wKind === "data_distribution_lab" && (
-              <DataDistributionWidget
-                key={activeCard.card_seed}
-                {...(activeCard.widget as Extract<WidgetPayload, { kind: "data_distribution_lab" }>)}
-                onSelectChoice={setAnswer}
               />
             )}
             {activeCard.track === "A" &&
