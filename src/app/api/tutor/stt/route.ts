@@ -6,12 +6,11 @@ import {
   MAX_AUDIO_BYTES,
   reserveBucketBudget,
 } from "@/admin/caps";
-import skillGraphData from "@/curriculum/skill-graph.json";
+import { getAllSkillNodes } from "@/curriculum/registry";
 import { transcribeWithDeepgram } from "@/lib/deepgram";
 import { isDevMemoryMode } from "@/lib/dev-store";
-import type { SkillNode } from "@/lib/types";
 
-const NODES = skillGraphData as SkillNode[];
+const NODES = getAllSkillNodes();
 
 export async function POST(req: NextRequest) {
   try {
