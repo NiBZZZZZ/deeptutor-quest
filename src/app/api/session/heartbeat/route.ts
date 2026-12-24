@@ -58,9 +58,13 @@ export async function POST(req: NextRequest) {
     );
 
     const usedSeconds = updatedCap.rows[0]?.used_seconds ?? cap.usedSeconds + delta_seconds;
-    const maxMinutes = updatedCap.rows[0]?.max_minutes ?? cap.maxMinutes;
-    const arcPhase = computeArcPhase(usedSeconds, maxMinutes);
-    const wrapped = arcPhase === "wrapped";
+    const maxMinutes = cap.unlimited
+      ? 9999
+      : (updatedCap.rows[0]?.max_minutes ?? cap.maxMinutes);
+    const arcPhase = cap.unlimited
+      ? "frontier"
+      : computeArcPhase(usedSeconds, maxMinutes);
+    const wrapped = !cap.unlimited && arcPhase === "wrapped";
 
     await pool.query(
       `UPDATE sessions

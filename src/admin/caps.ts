@@ -57,16 +57,29 @@ export async function checkDailyTimeCap(params: {
   childId: string;
   dateLocal: string;
   pool?: Pool;
-}): Promise<{ allowed: boolean; maxMinutes: number; usedSeconds: number }> {
+}): Promise<{
+  allowed: boolean;
+  unlimited: boolean;
+  maxMinutes: number;
+  usedSeconds: number;
+}> {
   const pool = params.pool ?? getPool();
   const defaultMax = Number(process.env.DAILY_MAX_MINUTES ?? 25);
 
-  await pool.query(
-    `INSERT INTO daily_caps (child_id, date_local, max_minutes)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (child_id, date_local) DO NOTHING`,
-    [params.childId, params.dateLocal, Number.isFinite(defaultMax) ? defaultMax : 25],
-  );
+  const [userRes] = await Promise.all([
+    pool.query<{ unlimited_time: boolean }>(
+      `SELECT unlimited_time FROM users WHERE id = $1 LIMIT 1`,
+      [params.childId],
+    ),
+    pool.query(
+      `INSERT INTO daily_caps (child_id, date_local, max_minutes)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (child_id, date_local) DO NOTHING`,
+      [params.childId, params.dateLocal, Number.isFinite(defaultMax) ? defaultMax : 25],
+    ),
+  ]);
+
+  const unlimited = Boolean(userRes.rows[0]?.unlimited_time);
 
   const res = await pool.query<{ max_minutes: number; used_seconds: number }>(
     `SELECT max_minutes, used_seconds
@@ -77,8 +90,9 @@ export async function checkDailyTimeCap(params: {
 
   const row = res.rows[0] ?? { max_minutes: 25, used_seconds: 0 };
   return {
-    allowed: row.used_seconds < row.max_minutes * 60,
-    maxMinutes: row.max_minutes,
+    allowed: unlimited || row.used_seconds < row.max_minutes * 60,
+    unlimited,
+    maxMinutes: unlimited ? 9999 : row.max_minutes,
     usedSeconds: row.used_seconds,
   };
 }
