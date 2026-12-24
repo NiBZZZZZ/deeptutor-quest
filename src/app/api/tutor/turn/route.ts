@@ -6,7 +6,10 @@ import {
   reserveBucketBudget,
 } from "@/admin/caps";
 import { resolveTrackBCard } from "@/curriculum/card-resolver";
-import { fingerprintTrackACard } from "@/curriculum/fingerprint";
+import {
+  fingerprintTrackACard,
+  fingerprintTrackBCard,
+} from "@/curriculum/fingerprint";
 import {
   getAllSkillNodes,
   getAllTrackBCards,
@@ -307,6 +310,8 @@ function resolveProgressUpdate(params: {
   isTeachRookie: boolean;
   hintCount: 0 | 1 | 2;
   skipOutcome: boolean;
+  isChoiceReveal?: boolean;
+  streakTarget?: number;
 }): {
   updatedProgress: NodeProgressState;
   stepDownNodeId: string | null;
@@ -324,6 +329,8 @@ function resolveProgressUpdate(params: {
     isTeachRookie,
     hintCount,
     skipOutcome,
+    isChoiceReveal,
+    streakTarget,
   } = params;
 
   if (skipOutcome) {
@@ -372,7 +379,7 @@ function resolveProgressUpdate(params: {
         bossShieldCleared: false,
       };
     }
-    if (hintCount < 2) {
+    if (!isChoiceReveal && hintCount < 2) {
       return {
         updatedProgress: currentProgress,
         stepDownNodeId: null,
@@ -426,7 +433,8 @@ function resolveProgressUpdate(params: {
     };
   }
 
-  const shouldRecordOutcome = isCorrect || bossFailed || hintCount >= 2;
+  const shouldRecordOutcome =
+    isCorrect || bossFailed || Boolean(isChoiceReveal) || hintCount >= 2;
   if (!shouldRecordOutcome) {
     return {
       updatedProgress: currentProgress,
@@ -439,10 +447,18 @@ function resolveProgressUpdate(params: {
   const isFinalBoss =
     isBossAttempt && (bossShieldIndex === 3 || bossShieldIndex === undefined);
 
+  const outcomeKind = isCorrect
+    ? hintCount === 0
+      ? "clean_pass"
+      : "assisted_pass"
+    : "failed_card";
+
   const outcome = applyCardOutcome({
     node,
     current: currentProgress,
     passedUnassisted: isCorrect && (hintCount === 0 || isTeachRookie),
+    outcome: outcomeKind,
+    streakTarget,
     isBossAttempt: isFinalBoss,
   });
 
@@ -549,6 +565,7 @@ export async function POST(req: NextRequest) {
       let turnContent = input.answer;
       let skipOutcome = false;
       let isSteelmanStep = false;
+      let devStreakTarget = 3;
 
       if (isTrackAEval) {
         let generated: GeneratorOutput;
@@ -627,9 +644,18 @@ export async function POST(req: NextRequest) {
           staticHints: generated.static_hints,
         });
         errorCode = verdict.error_code;
+        const devPolicyA = classifyCardAntiGuessPolicy({
+          track: "A",
+          widget: generated.widget,
+          isGauntlet,
+          isTeachRookie,
+          isBossAttempt,
+        });
+        devStreakTarget = devPolicyA.streakTarget;
         if (verdict.correct) {
           payload = {
             correct: true,
+            choice_card: devPolicyA.choiceLock,
             evaluator_tag: "deterministic",
             intent: "on_task",
             reply: isTeachRookie
@@ -642,6 +668,7 @@ export async function POST(req: NextRequest) {
           payload = {
             correct: false,
             boss_failed: true,
+            choice_card: devPolicyA.choiceLock,
             evaluator_tag: "deterministic",
             error_code: verdict.error_code,
             intent: "on_task",
@@ -650,6 +677,29 @@ export async function POST(req: NextRequest) {
             hint_count: input.hint_count,
             llm_called: false,
             coach_source: "boss_block",
+          };
+        } else if (devPolicyA.choiceLock && !isTeachRookie) {
+          payload = {
+            correct: false,
+            choice_card: true,
+            choice_reveal: true,
+            walkthrough: true,
+            swap_required: true,
+            rushed: Boolean(
+              typeof input.response_time_ms === "number" &&
+                input.response_time_ms < devPolicyA.rapidThresholdMs,
+            ),
+            canonical_answer: generated.answer.value,
+            picked_answer: input.answer,
+            why_clue: verdict.static_hint ?? generated.static_hints.default,
+            walkthrough_steps: generated.walkthrough_steps ?? [],
+            evaluator_tag: "deterministic",
+            error_code: verdict.error_code,
+            intent: "on_task",
+            reply: verdict.static_hint ?? generated.static_hints.default,
+            hint_count: 1,
+            llm_called: false,
+            coach_source: "walkthrough",
           };
         } else if (input.hint_count >= 2) {
           payload = {
@@ -712,9 +762,6 @@ export async function POST(req: NextRequest) {
         }
       } else {
         const card = getTrackBCardFromRegistry(node.id, input.card_seed);
-      if (!card) {
-        return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
-      }
         if (!card) {
           return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
         }
@@ -908,10 +955,12 @@ export async function POST(req: NextRequest) {
         isTeachRookie,
         hintCount: input.hint_count,
         skipOutcome,
+        isChoiceReveal: payload.choice_reveal === true,
+        streakTarget: devStreakTarget,
       });
       const updatedProgress = progressRes.updatedProgress;
       if (progressRes.shouldSave) {
-        if (updatedProgress.streak >= 3 && updatedProgress.status !== "mastered") {
+        if (updatedProgress.streak >= devStreakTarget && updatedProgress.status !== "mastered") {
           updatedProgress.bossDueAt = new Date(0);
         }
         store.progress.set(progressNode.id, updatedProgress);
@@ -961,7 +1010,8 @@ export async function POST(req: NextRequest) {
           streak: updatedProgress.streak,
           boss_ready: Boolean(
             updatedProgress.status !== "mastered" &&
-              (updatedProgress.streak >= 3 || isBossStageDue(updatedProgress.bossDueAt)),
+              (updatedProgress.streak >= devStreakTarget ||
+                isBossStageDue(updatedProgress.bossDueAt)),
           ),
           gap_flag: updatedProgress.gapFlag,
         },
@@ -1039,10 +1089,33 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [progressMap, childProfile] = await Promise.all([
+    const [progressMap, childProfile, attemptStateRes] = await Promise.all([
       loadChildProgressMap(pool, childId),
       getChildProfile(pool, childId),
+      pool.query<{
+        status: string;
+        attempt_count: number;
+        hint_count: number;
+        honest_radar_awarded: boolean;
+      }>(
+        `SELECT status, attempt_count, hint_count, honest_radar_awarded
+         FROM card_attempt_state
+         WHERE child_id = $1 AND card_seed = $2
+         LIMIT 1`,
+        [childId, input.card_seed],
+      ),
     ]);
+    const attemptRow = attemptStateRes.rows[0];
+    if (attemptRow && (attemptRow.status === "locked" || attemptRow.status === "solved")) {
+      return NextResponse.json(
+        { error: "Card already locked or solved", swap_required: true },
+        { status: 409 },
+      );
+    }
+    const effectiveHintCount = Math.min(
+      2,
+      Math.max(input.hint_count, attemptRow?.hint_count ?? 0),
+    ) as 0 | 1 | 2;
     const ageBand: AgeBand = childProfile?.age_band ?? "7-8";
     const gradeBand: GradeBand | undefined = childProfile?.grade_band;
     const activeSeconds = sessionRes.rows[0].active_seconds ?? 240;
@@ -1071,6 +1144,9 @@ export async function POST(req: NextRequest) {
     let turnContent = input.answer;
     let skipOutcome = false;
     let isSteelmanStep = false;
+    let scenarioFingerprint: string | null = null;
+    let pgStreakTarget = 3;
+    let pgRushed = false;
 
     if (isTrackAEval) {
       let generated: GeneratorOutput;
@@ -1088,7 +1164,17 @@ export async function POST(req: NextRequest) {
 
       if (input.request_hint) {
         // Enforce "Try First" Static Hint 1 at $0 before reserving LLM budget.
-        if (input.hint_count === 0) {
+        if (effectiveHintCount === 0) {
+          await pool
+            .query(
+              `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, hint_count, updated_at)
+               VALUES ($1, $2, $3, 'active', 1, now())
+               ON CONFLICT (child_id, card_seed) DO UPDATE
+                 SET hint_count = GREATEST(card_attempt_state.hint_count, 1),
+                     updated_at = now()`,
+              [childId, input.card_seed, node.id],
+            )
+            .catch(() => {});
           return NextResponse.json({
             correct: false,
             evaluator_tag: "deterministic",
@@ -1100,6 +1186,18 @@ export async function POST(req: NextRequest) {
           });
         }
 
+        const nextHintCount = Math.min(2, effectiveHintCount + 1);
+        await pool
+          .query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, hint_count, updated_at)
+             VALUES ($1, $2, $3, 'active', $4, now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET hint_count = GREATEST(card_attempt_state.hint_count, $4),
+                   updated_at = now()`,
+            [childId, input.card_seed, node.id, nextHintCount],
+          )
+          .catch(() => {});
+
         const reservation = await reserveBucketBudget("llm", 1);
         if (!reservation.allowed) {
           return NextResponse.json({
@@ -1107,7 +1205,7 @@ export async function POST(req: NextRequest) {
             evaluator_tag: "deterministic",
             intent: "on_task",
             reply: generated.static_hints.default,
-            hint_count: Math.min(2, input.hint_count + 1),
+            hint_count: nextHintCount,
             cap_reached: true,
             llm_called: false,
             coach_source: "static",
@@ -1118,7 +1216,7 @@ export async function POST(req: NextRequest) {
           recent_error_codes: [],
           pacing_state: {
             arc_phase: arcPhase,
-            hint_count: input.hint_count,
+            hint_count: effectiveHintCount,
             strike_count: strikeCount,
           },
         };
@@ -1126,10 +1224,11 @@ export async function POST(req: NextRequest) {
           prompt: generated.prompt,
           childAnswer: input.answer.trim() || "(asked for a hint)",
           canonicalAnswer: generated.answer.value,
-          hintCount: input.hint_count,
+          hintCount: effectiveHintCount,
           diagnostic,
           errorCode: null,
           ageBand,
+          gradeBand,
         });
         await commitBucketBudget({
           bucket: "llm",
@@ -1146,7 +1245,7 @@ export async function POST(req: NextRequest) {
           evaluator_tag: "deterministic",
           intent: coached.result.intent,
           reply: coached.result.reply,
-          hint_count: Math.min(2, input.hint_count + 1),
+          hint_count: nextHintCount,
           llm_called: !coached.usedFallback,
           coach_source: coached.usedFallback ? "fallback" : "gemini",
         });
@@ -1165,9 +1264,9 @@ export async function POST(req: NextRequest) {
         isTeachRookie,
         isBossAttempt,
       });
-      const _fpA = fingerprintTrackACard(generated);
-      void _fpA;
-      const rushedA = Boolean(
+      pgStreakTarget = trackAPolicy.streakTarget;
+      scenarioFingerprint = fingerprintTrackACard(generated);
+      pgRushed = Boolean(
         !verdict.correct &&
           trackAPolicy.choiceLock &&
           typeof input.response_time_ms === "number" &&
@@ -1175,12 +1274,22 @@ export async function POST(req: NextRequest) {
       );
 
       if (verdict.correct) {
-        await pool
-          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+        await Promise.all([
+          pool.query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+             VALUES ($1, $2, $3, 'solved', 1, $4, now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET status = 'solved',
+                   attempt_count = card_attempt_state.attempt_count + 1,
+                   hint_count = GREATEST(card_attempt_state.hint_count, $4),
+                   updated_at = now()`,
+            [childId, input.card_seed, node.id, effectiveHintCount],
+          ),
+          pool.query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
             childId,
             node.id,
-          ])
-          .catch(() => {});
+          ]),
+        ]).catch(() => {});
         responsePayload = {
           correct: true,
           choice_card: trackAPolicy.choiceLock,
@@ -1193,12 +1302,22 @@ export async function POST(req: NextRequest) {
           coach_source: "deterministic",
         };
       } else if (isBossAttempt) {
-        await pool
-          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+        await Promise.all([
+          pool.query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+             VALUES ($1, $2, $3, 'locked', 1, $4, now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET status = 'locked',
+                   attempt_count = card_attempt_state.attempt_count + 1,
+                   hint_count = GREATEST(card_attempt_state.hint_count, $4),
+                   updated_at = now()`,
+            [childId, input.card_seed, node.id, effectiveHintCount],
+          ),
+          pool.query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
             childId,
             node.id,
-          ])
-          .catch(() => {});
+          ]),
+        ]).catch(() => {});
         responsePayload = {
           correct: false,
           boss_failed: true,
@@ -1208,7 +1327,7 @@ export async function POST(req: NextRequest) {
           intent: "on_task",
           reply:
             "Guardian blocked that hit! Review one practice card and try the Boss Stage again.",
-          hint_count: input.hint_count,
+          hint_count: effectiveHintCount,
           llm_called: false,
           coach_source: "boss_block",
         };
@@ -1235,7 +1354,7 @@ export async function POST(req: NextRequest) {
           choice_reveal: true,
           walkthrough: true,
           swap_required: true,
-          rushed: rushedA,
+          rushed: pgRushed,
           canonical_answer: generated.answer.value,
           picked_answer: input.answer,
           why_clue: verdict.static_hint ?? generated.static_hints.default,
@@ -1248,13 +1367,23 @@ export async function POST(req: NextRequest) {
           llm_called: false,
           coach_source: "walkthrough",
         };
-      } else if (input.hint_count >= 2) {
-        await pool
-          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+      } else if (effectiveHintCount >= 2) {
+        await Promise.all([
+          pool.query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+             VALUES ($1, $2, $3, 'locked', 1, 2, now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET status = 'locked',
+                   attempt_count = card_attempt_state.attempt_count + 1,
+                   hint_count = GREATEST(card_attempt_state.hint_count, 2),
+                   updated_at = now()`,
+            [childId, input.card_seed, node.id],
+          ),
+          pool.query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
             childId,
             node.id,
-          ])
-          .catch(() => {});
+          ]),
+        ]).catch(() => {});
         responsePayload = {
           correct: false,
           walkthrough: true,
@@ -1357,6 +1486,15 @@ export async function POST(req: NextRequest) {
         );
       }
       turnPrompt = card.prompt;
+      scenarioFingerprint = fingerprintTrackBCard(card);
+      const trackBPolicy = classifyCardAntiGuessPolicy({
+        track: "B",
+        cardMode: card.card_mode,
+        rung: card.rung,
+        isGauntlet: input.card_mode === "gauntlet",
+        isBossAttempt,
+      });
+      pgStreakTarget = trackBPolicy.streakTarget;
 
       if (
         input.debate_round === 1 &&
@@ -1423,11 +1561,12 @@ export async function POST(req: NextRequest) {
           if (det.skipOutcome) skipOutcome = true;
           if (det.isSteelmanStep) isSteelmanStep = true;
           const isChoiceReveal = !det.correct && !det.bossFailed;
-          const rushed = Boolean(
+          pgRushed = Boolean(
             !det.correct &&
               typeof input.response_time_ms === "number" &&
-              input.response_time_ms < 4000,
+              input.response_time_ms < trackBPolicy.rapidThresholdMs,
           );
+          const rushed = pgRushed;
           const canonicalLabel =
             card.card_mode === "stamp_sort" && card.statements
               ? card.statements.map((s, i) => `${i + 1}: ${s.expected}`).join(" · ")
@@ -1442,29 +1581,32 @@ export async function POST(req: NextRequest) {
                   : card.correct_sentence_index !== undefined
                     ? card.sentences[card.correct_sentence_index]
                     : undefined;
-          // Lock card server-side & clear active_cards pin on solve or 1-shot choice reveal
-          await Promise.all([
-            pool.query(
-              `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
-               VALUES ($1, $2, $3, $4, 1, $5, now())
-               ON CONFLICT (child_id, card_seed) DO UPDATE
-                 SET status = EXCLUDED.status,
-                     attempt_count = card_attempt_state.attempt_count + 1,
-                     hint_count = GREATEST(card_attempt_state.hint_count, EXCLUDED.hint_count),
-                     updated_at = now()`,
-              [
-                childId,
-                input.card_seed,
-                node.id,
-                det.correct ? "solved" : "locked",
-                det.correct ? 0 : 1,
-              ],
-            ),
-            pool.query(
-              `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
-              [childId, node.id],
-            ),
-          ]).catch(() => {});
+          // Lock card server-side & clear active_cards pin on solve or 1-shot choice reveal.
+          // CRITICAL: On debate_spar Step 1 steelman pass, do NOT lock/solve or delete active_cards.
+          if (!(det.isSteelmanStep && det.correct)) {
+            await Promise.all([
+              pool.query(
+                `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+                 VALUES ($1, $2, $3, $4, 1, $5, now())
+                 ON CONFLICT (child_id, card_seed) DO UPDATE
+                   SET status = EXCLUDED.status,
+                       attempt_count = card_attempt_state.attempt_count + 1,
+                       hint_count = GREATEST(card_attempt_state.hint_count, EXCLUDED.hint_count),
+                       updated_at = now()`,
+                [
+                  childId,
+                  input.card_seed,
+                  node.id,
+                  det.correct ? "solved" : "locked",
+                  det.correct ? effectiveHintCount : Math.max(effectiveHintCount, 1),
+                ],
+              ),
+              pool.query(
+                `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
+                [childId, node.id],
+              ),
+            ]).catch(() => {});
+          }
 
           responsePayload = {
             correct: det.correct,
@@ -1542,6 +1684,41 @@ export async function POST(req: NextRequest) {
               const passed = didPassRubric(graded.result);
               const bossBlocked = Boolean(isBossAttempt && !passed);
               errorCode = getRubricErrorCode(graded.result);
+              if (passed) {
+                await Promise.all([
+                  pool.query(
+                    `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+                     VALUES ($1, $2, $3, 'solved', 1, $4, now())
+                     ON CONFLICT (child_id, card_seed) DO UPDATE
+                       SET status = 'solved',
+                           attempt_count = card_attempt_state.attempt_count + 1,
+                           hint_count = GREATEST(card_attempt_state.hint_count, $4),
+                           updated_at = now()`,
+                    [childId, input.card_seed, node.id, effectiveHintCount],
+                  ),
+                  pool.query(
+                    `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
+                    [childId, node.id],
+                  ),
+                ]).catch(() => {});
+              } else if (bossBlocked) {
+                await Promise.all([
+                  pool.query(
+                    `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+                     VALUES ($1, $2, $3, 'locked', 1, $4, now())
+                     ON CONFLICT (child_id, card_seed) DO UPDATE
+                       SET status = 'locked',
+                           attempt_count = card_attempt_state.attempt_count + 1,
+                           hint_count = GREATEST(card_attempt_state.hint_count, $4),
+                           updated_at = now()`,
+                    [childId, input.card_seed, node.id, effectiveHintCount],
+                  ),
+                  pool.query(
+                    `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
+                    [childId, node.id],
+                  ),
+                ]).catch(() => {});
+              }
               responsePayload = {
                 correct: passed,
                 ...(bossBlocked ? { boss_failed: true } : {}),
@@ -1578,11 +1755,16 @@ export async function POST(req: NextRequest) {
       bossShieldIndex: input.boss_shield_index,
       isRecharge,
       isTeachRookie,
-      hintCount: input.hint_count,
+      hintCount: effectiveHintCount,
       skipOutcome,
+      isChoiceReveal: responsePayload.choice_reveal === true,
+      streakTarget: pgStreakTarget,
     });
     const updatedProgress = progressRes.updatedProgress;
     if (progressRes.shouldSave || !hadNodeProgress) {
+      if (updatedProgress.streak >= pgStreakTarget && updatedProgress.status !== "mastered") {
+        updatedProgress.bossDueAt = new Date(0);
+      }
       progressMap.set(progressNode.id, updatedProgress);
     }
 
@@ -1600,21 +1782,43 @@ export async function POST(req: NextRequest) {
           bossShieldIndex: input.boss_shield_index,
           isRecharge,
           wasAlreadyMastered,
-          hintCount: input.hint_count,
+          hintCount: effectiveHintCount,
         });
     const allowHonestRadar =
-      !isTeachRookie && !wasAlreadyMastered && !isSteelmanStep;
+      !isTeachRookie &&
+      !wasAlreadyMastered &&
+      !isSteelmanStep &&
+      !attemptRow?.honest_radar_awarded &&
+      effectiveHintCount === 0 &&
+      !pgRushed;
     const { bonusXp: confidenceBonusXp, calibrationNote } = skipOutcome
       ? { bonusXp: 0, calibrationNote: null }
       : computeConfidenceBonus(input.confidence, isCorrect, allowHonestRadar);
     const xpEarned = baseXp + confidenceBonusXp;
+
+    if (calibrationNote === "Honest Radar!") {
+      await pool
+        .query(
+          `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, honest_radar_awarded, updated_at)
+           VALUES ($1, $2, $3, 'active', true, now())
+           ON CONFLICT (child_id, card_seed) DO UPDATE
+             SET honest_radar_awarded = true,
+                 updated_at = now()`,
+          [childId, input.card_seed, node.id],
+        )
+        .catch(() => {});
+    }
 
     const enrichedPayload: Record<string, unknown> = {
       ...responsePayload,
       hint_count:
         typeof responsePayload.hint_count === "number"
           ? responsePayload.hint_count
-          : input.hint_count,
+          : effectiveHintCount,
+      attempt_hint_count: effectiveHintCount,
+      response_time_ms: input.response_time_ms ?? null,
+      rushed: pgRushed,
+      choice_card: Boolean(responsePayload.choice_card),
       counts_for_accuracy: !skipOutcome,
       ...(progressRes.bossShieldCleared
         ? {
@@ -1631,7 +1835,8 @@ export async function POST(req: NextRequest) {
         streak: updatedProgress.streak,
         boss_ready: Boolean(
           updatedProgress.status !== "mastered" &&
-            (updatedProgress.streak >= 3 || isBossStageDue(updatedProgress.bossDueAt)),
+            (updatedProgress.streak >= pgStreakTarget ||
+              isBossStageDue(updatedProgress.bossDueAt)),
         ),
         gap_flag: updatedProgress.gapFlag,
       },
@@ -1643,16 +1848,17 @@ export async function POST(req: NextRequest) {
     // Atomic idempotency insert FIRST — prevents double XP / progress / caps on concurrent retries.
     const insertRes = await pool.query<{ id: string }>(
       `INSERT INTO transcript_turns (
-        session_id, node_id, card_seed, role, input_mode,
+        session_id, node_id, card_seed, scenario_fingerprint, role, input_mode,
         content, intent, error_code, confidence, reflection_tag,
         idempotency_key, response_cache
-      ) VALUES ($1, $2, $3, 'child', $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+      ) VALUES ($1, $2, $3, $4, 'child', $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
       ON CONFLICT (idempotency_key) DO NOTHING
       RETURNING id`,
       [
         input.session_id,
         input.node_id,
         input.card_seed,
+        scenarioFingerprint,
         input.input_mode,
         turnContent,
         intent,

@@ -11,6 +11,19 @@ export type ResolvedTrackBResult =
   | { status: "not_found" }
   | { status: "expired" };
 
+function isValidPublicPayload(payload: unknown): payload is Record<string, unknown> {
+  if (!payload || typeof payload !== "object") return false;
+  const p = payload as Record<string, unknown>;
+  return (
+    Array.isArray(p.sentences) &&
+    p.sentences.length > 0 &&
+    typeof p.title === "string" &&
+    p.title.trim().length > 0 &&
+    typeof p.prompt === "string" &&
+    p.prompt.trim().length > 0
+  );
+}
+
 /**
  * Resolves an authoritative Track B card (including server-only grading keys)
  * from either Postgres generated_cards or the static registry.
@@ -44,6 +57,14 @@ export async function resolveTrackBCard(
     const expiresMs = new Date(row.expires_at).getTime();
     if (Number.isFinite(expiresMs) && expiresMs < Date.now()) {
       return { status: "expired" };
+    }
+    if (!isValidPublicPayload(row.public_payload)) {
+      await pool
+        .query(`UPDATE generated_cards SET quality_status = 'flagged' WHERE card_seed = $1`, [
+          cardSeed,
+        ])
+        .catch(() => {});
+      return { status: "not_found" };
     }
     const card = mergePublicAndGradingPayload(row.public_payload, row.grading_payload);
     return { status: "ok", card, isFreshAi: true };
@@ -81,9 +102,26 @@ export async function loadPublicGeneratedTrackBCards(
      LIMIT 30`,
     [nodeId, gradeBand],
   );
-  return res.rows.map((row) => ({
-    ...(row.public_payload as unknown as TrackBCard),
-    card_seed: row.card_seed,
-    node_id: nodeId,
-  }));
+  const validCards: TrackBCard[] = [];
+  const badSeeds: string[] = [];
+  for (const row of res.rows) {
+    if (!isValidPublicPayload(row.public_payload)) {
+      badSeeds.push(row.card_seed);
+      continue;
+    }
+    validCards.push({
+      ...(row.public_payload as unknown as TrackBCard),
+      card_seed: row.card_seed,
+      node_id: nodeId,
+    });
+  }
+  if (badSeeds.length > 0) {
+    await pool
+      .query(
+        `UPDATE generated_cards SET quality_status = 'flagged' WHERE card_seed = ANY($1::text[])`,
+        [badSeeds],
+      )
+      .catch(() => {});
+  }
+  return validCards;
 }

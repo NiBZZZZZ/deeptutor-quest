@@ -14,6 +14,7 @@ export function ScaffoldedResponse({
   steelmanCleared = false,
   debateRound = 1,
   debateObjection = null,
+  disabled = false,
 }: {
   card: TrackBCard;
   value: string;
@@ -22,6 +23,7 @@ export function ScaffoldedResponse({
   steelmanCleared?: boolean;
   debateRound?: 1 | 2;
   debateObjection?: string | null;
+  disabled?: boolean;
 }) {
   const [claim, setClaim] = useState("");
   const [because, setBecause] = useState("");
@@ -418,9 +420,8 @@ export function ScaffoldedResponse({
     );
   }
 
-  // Default Rung 1 / 2 / 3
   return (
-    <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+    <div className={disabled ? "pointer-events-none opacity-80 space-y-4 rounded-2xl border border-slate-200 bg-white p-4" : "space-y-4 rounded-2xl border border-slate-200 bg-white p-4"}>
       <div>
         <h3 className="text-base font-bold text-slate-900">{card.title}</h3>
         <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">

@@ -243,10 +243,12 @@ export function BinaryBeaconWidget({
   widget,
   selectedAnswer,
   onSelectAnswer,
+  disabled = false,
 }: {
   widget: BinaryBeaconPayload;
   selectedAnswer?: string;
   onSelectAnswer?: (val: string) => void;
+  disabled?: boolean;
 }) {
   const [marked, setMarked] = useState<Record<number, boolean>>({});
   const [checkedRows, setCheckedRows] = useState<Record<number, boolean>>({});
@@ -298,6 +300,7 @@ export function BinaryBeaconWidget({
                       <button
                         key={id}
                         type="button"
+                        disabled={disabled}
                         onClick={() => onSelectAnswer?.(id)}
                         className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border-2 text-lg font-black tabular-nums transition ${
                           isSelected
@@ -305,7 +308,7 @@ export function BinaryBeaconWidget({
                             : bit === 1
                               ? "border-amber-400 bg-amber-100 text-amber-950"
                               : "border-slate-200 bg-slate-100 text-slate-500"
-                        }`}
+                        } ${disabled ? "cursor-default opacity-70" : ""}`}
                       >
                         {bit}
                       </button>
@@ -357,7 +360,7 @@ export function BinaryBeaconWidget({
             <div />
           </div>
           <p className="mt-2 text-xs font-semibold text-slate-500">
-            Tap any Row P / Col P bulb to verify its parity.
+            Tap any Row P / Col P bulb to mark it while checking parity.
           </p>
         </div>
 

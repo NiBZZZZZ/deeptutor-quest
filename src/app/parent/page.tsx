@@ -26,8 +26,14 @@ interface SummaryResponse {
   today_turns?: number;
   week_turns?: number;
   week_accuracy_pct?: number | null;
+  first_try_choice_accuracy_pct?: number | null;
   unassisted_accuracy_pct?: number | null;
   assisted_turns_count?: number;
+  pacing_summary?: {
+    thoughtful_pct?: number | null;
+    avg_seconds?: number | null;
+    rushed_count?: number;
+  };
   mastered_count?: number;
   total_nodes?: number;
   alert_80_banner: boolean;
@@ -511,6 +517,10 @@ export default function ParentDashboardPage() {
   const weekTurns = summary?.week_turns ?? 0;
   const weekAccuracyPct =
     typeof summary?.week_accuracy_pct === "number" ? summary.week_accuracy_pct : null;
+  const firstTryChoiceAccuracyPct =
+    typeof summary?.first_try_choice_accuracy_pct === "number"
+      ? summary.first_try_choice_accuracy_pct
+      : null;
   const unassistedAccuracyPct =
     typeof summary?.unassisted_accuracy_pct === "number"
       ? summary.unassisted_accuracy_pct
@@ -680,6 +690,9 @@ export default function ParentDashboardPage() {
                 {unassistedAccuracyPct !== null
                   ? `${unassistedAccuracyPct}% solo · ${assistedTurnsCount} with hints`
                   : `${weekTurns} ${weekTurns === 1 ? "card" : "cards"}`}
+                {firstTryChoiceAccuracyPct !== null
+                  ? ` · ${firstTryChoiceAccuracyPct}% first-try choice`
+                  : ""}
               </p>
             </div>
 
@@ -927,7 +940,7 @@ export default function ParentDashboardPage() {
 
               <div className="border-t border-slate-100 pt-3">
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Confidence Calibration
+                  Comprehension &amp; Pacing
                 </h3>
                 {calibration && calibration.total_bets > 0 ? (
                   <p className="mt-1 text-xs text-slate-700">
@@ -940,6 +953,23 @@ export default function ParentDashboardPage() {
                 ) : (
                   <p className="mt-1 text-xs text-slate-500">
                     Confidence checks will appear after their next quest turns.
+                  </p>
+                )}
+                {summary?.pacing_summary && (
+                  <p className="mt-1 text-xs text-slate-600">
+                    Thoughtful pace:{" "}
+                    <strong>
+                      {typeof summary.pacing_summary.thoughtful_pct === "number"
+                        ? `${summary.pacing_summary.thoughtful_pct}%`
+                        : "—"}
+                    </strong>
+                    {typeof summary.pacing_summary.avg_seconds === "number"
+                      ? ` · Avg ${summary.pacing_summary.avg_seconds}s/card`
+                      : ""}
+                    {typeof summary.pacing_summary.rushed_count === "number" &&
+                    summary.pacing_summary.rushed_count > 0
+                      ? ` · ${summary.pacing_summary.rushed_count} rushed`
+                      : ""}
                   </p>
                 )}
               </div>

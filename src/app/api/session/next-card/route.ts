@@ -290,22 +290,33 @@ async function handleNextCard(req: NextRequest) {
       if (
         !isDevMemoryMode() &&
         !requestedCardSeed &&
-        !forceSwap &&
         !isGauntletMode &&
-        !bossShield
+        !bossShield &&
+        !isBoss
       ) {
         const pool = getPool();
-        const pinRes = await pool.query<{ card_seed: string; tier: number }>(
-          `SELECT card_seed, tier FROM active_cards
-           WHERE child_id = $1 AND node_id = $2
+        const pinRes = await pool.query<{ card_seed: string; tier: number; status: string }>(
+          `SELECT ac.card_seed, ac.tier, COALESCE(cas.status, 'active') AS status
+           FROM active_cards ac
+           LEFT JOIN card_attempt_state cas
+             ON cas.child_id = ac.child_id AND cas.card_seed = ac.card_seed
+           WHERE ac.child_id = $1 AND ac.node_id = $2
            LIMIT 1`,
           [childId, node.id],
         );
         const pin = pinRes.rows[0];
-        if (pin && pin.card_seed.startsWith(`${node.id}:`)) {
-          pinnedSeed = pin.card_seed;
-          if (!tierParam) {
-            tier = (pin.tier === 2 || pin.tier === 3 ? pin.tier : 1) as 1 | 2 | 3;
+        const pinIsActive = pin && pin.status === "active";
+        if (pin && pinIsActive && pin.card_seed.startsWith(`${node.id}:`)) {
+          if (!forceSwap) {
+            pinnedSeed = pin.card_seed;
+            if (!tierParam) {
+              tier = (pin.tier === 2 || pin.tier === 3 ? pin.tier : 1) as 1 | 2 | 3;
+            }
+          } else {
+            pinnedSeed = pin.card_seed;
+            if (!tierParam) {
+              tier = (pin.tier === 2 || pin.tier === 3 ? pin.tier : 1) as 1 | 2 | 3;
+            }
           }
         }
       }
@@ -348,7 +359,7 @@ async function handleNextCard(req: NextRequest) {
         generated = bestCandidate;
       }
 
-      if (!isDevMemoryMode() && !isGauntletMode && !bossShield) {
+      if (!isDevMemoryMode() && !isGauntletMode && !bossShield && !isBoss) {
         const pool = getPool();
         await Promise.all([
           pool.query(
@@ -417,19 +428,25 @@ async function handleNextCard(req: NextRequest) {
            LIMIT 200`,
           [childId, node.id],
         ),
-        !requestedCardSeed && !forceSwap && !isGauntletMode && !bossShield
-          ? pool.query<{ card_seed: string }>(
-              `SELECT card_seed FROM active_cards
-               WHERE child_id = $1 AND node_id = $2
+        !requestedCardSeed && !isGauntletMode && !bossShield && !isBoss
+          ? pool.query<{ card_seed: string; status: string }>(
+              `SELECT ac.card_seed, COALESCE(cas.status, 'active') AS status
+               FROM active_cards ac
+               LEFT JOIN card_attempt_state cas
+                 ON cas.child_id = ac.child_id AND cas.card_seed = ac.card_seed
+               WHERE ac.child_id = $1 AND ac.node_id = $2
                LIMIT 1`,
               [childId, node.id],
             )
-          : Promise.resolve({ rows: [] as Array<{ card_seed: string }> }),
+          : Promise.resolve({ rows: [] as Array<{ card_seed: string; status: string }> }),
       ]);
       if (profileB?.grade_band) learnerBandB = profileB.grade_band;
       orderedSeenB = seenResB.rows.map((r) => r.card_seed);
       for (const s of orderedSeenB) seenSeedsB.add(s);
-      pinnedSeedB = pinResB.rows[0]?.card_seed;
+      const pinRowB = pinResB.rows[0];
+      if (pinRowB && pinRowB.status === "active") {
+        pinnedSeedB = pinRowB.card_seed;
+      }
 
       extraCards = await loadPublicGeneratedTrackBCards(pool, node.id, learnerBandB);
     }
@@ -472,13 +489,17 @@ async function handleNextCard(req: NextRequest) {
           }
         } else {
           after(async () => {
-            await maybeReplenishTrackBCards({
-              pool,
-              node,
-              gradeBand: learnerBandB,
-              childId,
-              count: 4,
-            });
+            try {
+              await maybeReplenishTrackBCards({
+                pool,
+                node,
+                gradeBand: learnerBandB,
+                childId,
+                count: 4,
+              });
+            } catch (err) {
+              console.warn("[next-card] background replenish failed:", err);
+            }
           });
         }
       }
@@ -499,7 +520,7 @@ async function handleNextCard(req: NextRequest) {
       return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
     }
 
-    if (!isDevMemoryMode() && !isGauntletMode && !bossShield) {
+    if (!isDevMemoryMode() && !isGauntletMode && !bossShield && !isBoss) {
       const pool = getPool();
       await Promise.all([
         pool.query(
@@ -521,7 +542,7 @@ async function handleNextCard(req: NextRequest) {
            ON CONFLICT (child_id, card_seed) DO NOTHING`,
           [childId, card.card_seed, node.id],
         ),
-        card.card_seed.startsWith("gen:")
+        card.card_seed.startsWith("gen:") && (!pinnedSeedB || card.card_seed !== pinnedSeedB)
           ? pool.query(
               `UPDATE generated_cards SET times_served = times_served + 1 WHERE card_seed = $1`,
               [card.card_seed],

@@ -194,10 +194,12 @@ export function ConstraintForgeWidget({
   widget,
   selectedAnswer,
   onSelectAnswer,
+  disabled = false,
 }: {
   widget: ConstraintForgePayload;
   selectedAnswer?: string;
   onSelectAnswer: (val: string) => void;
+  disabled?: boolean;
 }) {
   const [picked, setPicked] = useState<Record<number, string>>({});
 
@@ -227,15 +229,13 @@ export function ConstraintForgeWidget({
 
   const allPicked =
     widget.slots.length > 0 && widget.slots.every((_, idx) => Boolean(picked[idx]));
-  const costOk = totals.cost <= widget.max_cost;
-  const weightOk = totals.weight <= widget.max_weight;
-  const powerOk = totals.power >= widget.min_power;
 
   const comboCode = allPicked
     ? widget.slots.map((_, idx) => picked[idx]).join("-")
     : "";
 
   function pickOption(slotIdx: number, code: string) {
+    if (disabled) return;
     const next = { ...picked, [slotIdx]: code };
     setPicked(next);
     if (widget.slots.every((_, idx) => Boolean(next[idx]))) {
@@ -245,6 +245,7 @@ export function ConstraintForgeWidget({
   }
 
   function clearLoadout() {
+    if (disabled) return;
     setPicked({});
     onSelectAnswer("");
   }
@@ -317,13 +318,14 @@ export function ConstraintForgeWidget({
                   <button
                     key={opt.code}
                     type="button"
+                    disabled={disabled}
                     onClick={() => pickOption(slotIdx, opt.code)}
                     aria-pressed={isSelected}
                     className={`flex min-h-11 flex-col items-start rounded-xl border-2 p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                       isSelected
                         ? "border-indigo-600 bg-indigo-50 text-indigo-950 shadow-xs ring-2 ring-indigo-300"
                         : "border-slate-200 bg-white text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40"
-                    }`}
+                    } ${disabled ? "cursor-default opacity-70" : ""}`}
                   >
                     <div className="flex w-full items-center justify-between gap-1">
                       <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
@@ -355,8 +357,9 @@ export function ConstraintForgeWidget({
         {Object.keys(picked).length > 0 && (
           <button
             type="button"
+            disabled={disabled}
             onClick={clearLoadout}
-            className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+            className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 disabled:cursor-default disabled:opacity-60"
           >
             Clear loadout
           </button>

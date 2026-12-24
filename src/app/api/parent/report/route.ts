@@ -9,6 +9,9 @@ import {
   loadChildProgressMap,
 } from "@/lib/progress-db";
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(req: NextRequest) {
   try {
     await requireParent();
@@ -42,6 +45,8 @@ export async function GET(req: NextRequest) {
           turns: 0,
           accuracy_pct: null,
           unassisted_accuracy_pct: null,
+          first_try_choice_accuracy_pct: null,
+          thoughtful_pacing_pct: null,
           mastered_count: 0,
           total_nodes: getAllSkillNodes().length,
         },
@@ -54,6 +59,9 @@ export async function GET(req: NextRequest) {
 
     const pool = getPool();
     let childId = childIdParam;
+    if (childId && !UUID_RE.test(childId)) {
+      return NextResponse.json({ error: "Invalid child_id" }, { status: 400 });
+    }
     if (!childId) {
       const children = await listChildProfiles(pool);
       if (children.length === 0) {
@@ -67,9 +75,20 @@ export async function GET(req: NextRequest) {
 
     const allNodes = getAllSkillNodes();
     const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
-    const [child, progressMap, sessionsRes, turnsRes] = await Promise.all([
+    const [child, progressMap, sessionTotalsRes, sessionsRes, turnsRes] = await Promise.all([
       getChildProfile(pool, childId),
       loadChildProgressMap(pool, childId),
+      pool.query<{
+        total_sessions: string;
+        total_active_seconds: string;
+      }>(
+        `SELECT COUNT(*)::text AS total_sessions,
+                COALESCE(SUM(active_seconds), 0)::text AS total_active_seconds
+         FROM sessions
+         WHERE child_id = $1
+           AND started_at >= $2::timestamptz`,
+        [childId, from.toISOString()],
+      ),
       pool.query<{
         id: string;
         started_at: string | Date;
@@ -82,7 +101,7 @@ export async function GET(req: NextRequest) {
          FROM sessions s
          LEFT JOIN transcript_turns t ON t.session_id = s.id
          WHERE s.child_id = $1
-           AND s.started_at >= make_interval(days => 0) + $2::timestamptz
+           AND s.started_at >= $2::timestamptz
          GROUP BY s.id
          ORDER BY s.started_at DESC
          LIMIT 30`,
@@ -91,20 +110,31 @@ export async function GET(req: NextRequest) {
       pool.query<{
         node_id: string;
         correct: boolean;
-        assisted: boolean;
+        unassisted: boolean;
+        choice_card: boolean;
+        timed: boolean;
+        rushed: boolean;
         cnt: string;
       }>(
         `SELECT
            t.node_id,
            (t.response_cache->>'correct' = 'true') AS correct,
-           (COALESCE((t.response_cache->>'hint_count')::int, 0) > 0) AS assisted,
+           (
+             COALESCE((t.response_cache->>'attempt_hint_count')::int, (t.response_cache->>'hint_count')::int, 0) = 0
+             OR t.response_cache->>'choice_reveal' = 'true'
+           ) AS unassisted,
+           (t.response_cache->>'choice_card' = 'true') AS choice_card,
+           ((t.response_cache->>'response_time_ms') IS NOT NULL) AS timed,
+           (t.response_cache->>'rushed' = 'true') AS rushed,
            COUNT(*)::text AS cnt
          FROM transcript_turns t
          JOIN sessions s ON s.id = t.session_id
          WHERE s.child_id = $1
            AND t.created_at >= $2::timestamptz
            AND t.response_cache->>'correct' IN ('true', 'false')
-         GROUP BY t.node_id, correct, assisted`,
+           AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+           AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+         GROUP BY t.node_id, correct, unassisted, choice_card, timed, rushed`,
         [childId, from.toISOString()],
       ),
     ]);
@@ -168,13 +198,25 @@ export async function GET(req: NextRequest) {
     let totalCorrect = 0;
     let unassistedTotal = 0;
     let unassistedCorrect = 0;
+    let choiceTotal = 0;
+    let choiceCorrect = 0;
+    let timedTotal = 0;
+    let thoughtfulTotal = 0;
     for (const row of turnsRes.rows) {
       const cnt = Number(row.cnt ?? 0);
       totalTurns += cnt;
       if (row.correct) totalCorrect += cnt;
-      if (!row.assisted) {
+      if (row.unassisted) {
         unassistedTotal += cnt;
         if (row.correct) unassistedCorrect += cnt;
+      }
+      if (row.choice_card) {
+        choiceTotal += cnt;
+        if (row.correct) choiceCorrect += cnt;
+      }
+      if (row.timed) {
+        timedTotal += cnt;
+        if (!row.rushed) thoughtfulTotal += cnt;
       }
       const node = nodeMap.get(row.node_id);
       if (node) {
@@ -186,10 +228,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const activeSeconds = sessionsRes.rows.reduce(
-      (acc, r) => acc + Number(r.active_seconds ?? 0),
-      0,
-    );
+    const totalSessions = Number(sessionTotalsRes.rows[0]?.total_sessions ?? 0);
+    const activeSeconds = Number(sessionTotalsRes.rows[0]?.total_active_seconds ?? 0);
 
     const domains = Array.from(domainAgg.values())
       .map((d) => ({
@@ -217,7 +257,7 @@ export async function GET(req: NextRequest) {
         xp: child.xp,
       },
       totals: {
-        sessions: sessionsRes.rows.length,
+        sessions: totalSessions,
         active_minutes: Math.round(activeSeconds / 60),
         turns: totalTurns,
         accuracy_pct:
@@ -226,6 +266,10 @@ export async function GET(req: NextRequest) {
           unassistedTotal > 0
             ? Math.round((unassistedCorrect / unassistedTotal) * 100)
             : null,
+        first_try_choice_accuracy_pct:
+          choiceTotal > 0 ? Math.round((choiceCorrect / choiceTotal) * 100) : null,
+        thoughtful_pacing_pct:
+          timedTotal > 0 ? Math.round((thoughtfulTotal / timedTotal) * 100) : null,
         mastered_count: masteredCount,
         total_nodes: allNodes.length,
       },

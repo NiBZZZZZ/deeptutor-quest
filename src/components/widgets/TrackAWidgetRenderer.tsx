@@ -63,6 +63,9 @@ export function TrackAWidgetRenderer({
   onSelectAnswer,
   onSubmit,
   replayMode = false,
+  disabled = false,
+  revealState,
+  showHints = false,
 }: {
   cardSeed: string;
   widget: WidgetPayload;
@@ -70,6 +73,9 @@ export function TrackAWidgetRenderer({
   onSelectAnswer: (val: string) => void;
   onSubmit?: () => void;
   replayMode?: boolean;
+  disabled?: boolean;
+  revealState?: { picked: string; correct: string };
+  showHints?: boolean;
 }) {
   switch (widget.kind) {
     case "number_line_bar":
@@ -165,6 +171,7 @@ export function TrackAWidgetRenderer({
           widget={widget}
           selectedAnswer={selectedAnswer}
           onSelectAnswer={onSelectAnswer}
+          disabled={disabled}
         />
       );
     case "task_dag":
@@ -191,6 +198,8 @@ export function TrackAWidgetRenderer({
           key={cardSeed}
           widget={widget}
           onChangeValue={onSelectAnswer}
+          showHints={showHints}
+          disabled={disabled}
         />
       );
     case "cube_net":
@@ -209,6 +218,7 @@ export function TrackAWidgetRenderer({
           widget={widget}
           selectedAnswer={selectedAnswer}
           onSelectAnswer={onSelectAnswer}
+          disabled={disabled}
         />
       );
     case "switch_track":
@@ -236,6 +246,8 @@ export function TrackAWidgetRenderer({
           widget={widget}
           selectedAnswer={selectedAnswer}
           onSelectAnswer={onSelectAnswer}
+          revealState={revealState}
+          disabled={disabled}
         />
       );
     case "trust_arena":

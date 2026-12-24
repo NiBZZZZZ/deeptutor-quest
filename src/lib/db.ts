@@ -125,7 +125,7 @@ export async function reserveSpend(
     `UPDATE monthly_spend_rollups
      SET reserved_cents = reserved_cents + $2
      WHERE month_utc = $1
-       AND (total_cents + reserved_cents + $2) <= cap_cents
+       AND (total_cents + reserved_cents + CEIL(reserved_micros / 10000.0) + $2) <= cap_cents
        AND (
          ($3 = 'llm'    AND llm_cents    + $2 <= llm_cap_cents    + GREATEST(0, cap_cents - llm_cap_cents - stt_cap_cents - rubric_cap_cents)) OR
          ($3 = 'stt'    AND stt_cents    + $2 <= stt_cap_cents    + GREATEST(0, cap_cents - llm_cap_cents - stt_cap_cents - rubric_cap_cents)) OR
@@ -250,7 +250,7 @@ export async function reserveGenMicros(
      SET reserved_micros = reserved_micros + $2
      WHERE month_utc = $1
        AND (gen_micros + reserved_micros + $2) <= (gen_cap_cents::bigint * 10000)
-       AND (total_cents + CEIL((reserved_micros + $2) / 10000.0)) <= cap_cents
+       AND (total_cents + reserved_cents + CEIL((reserved_micros + $2) / 10000.0)) <= cap_cents
      RETURNING gen_micros::text AS gen_micros, gen_cap_cents`,
     [monthUtc, safeEst],
   );
@@ -303,7 +303,16 @@ export async function reconcileGenMicros(
            total_cents = total_cents + (
              FLOOR((gen_micros + $3) / 10000.0)::int - FLOOR(gen_micros / 10000.0)::int
            ),
-           gen_micros = gen_micros + $3
+           gen_micros = gen_micros + $3,
+           alert_80_sent_at = CASE
+             WHEN alert_80_sent_at IS NULL AND (
+               total_cents + (
+                 FLOOR((gen_micros + $3) / 10000.0)::int - FLOOR(gen_micros / 10000.0)::int
+               )
+             ) >= FLOOR(cap_cents * 0.8)
+             THEN now()
+             ELSE alert_80_sent_at
+           END
        WHERE month_utc = $1`,
       [monthUtc, safeReserved, safeActual],
     );

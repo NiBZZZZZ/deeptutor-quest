@@ -214,6 +214,8 @@ export async function GET(req: NextRequest) {
           stt_cap_cents: 1000,
           rubric_cap_cents: 500,
           cap_cents: 4000,
+          gen_micros: 0,
+          gen_cap_cents: 300,
           alert_80_sent_at: null,
         },
         alert_80_banner: false,
@@ -244,7 +246,13 @@ export async function GET(req: NextRequest) {
           weekTurns > 0 ? Math.round((weekCorrect / weekTurns) * 100) : null,
         unassisted_accuracy_pct:
           weekTurns > 0 ? Math.round((weekCorrect / weekTurns) * 100) : null,
+        first_try_choice_accuracy_pct: null,
         assisted_turns_count: 0,
+        pacing_summary: {
+          thoughtful_pct: null,
+          week_rushed_count: 0,
+          median_response_ms: null,
+        },
         mastered_count: masteredCount,
         total_nodes: NODES.length,
         recent_sessions: [
@@ -270,6 +278,64 @@ export async function GET(req: NextRequest) {
 
     const pool = getPool();
     const children = await listChildProfiles(pool);
+    if (children.length === 0) {
+      return NextResponse.json({
+        month_utc: monthUtc,
+        child_id: null,
+        child_profile: null,
+        children: [],
+        spend: {
+          llm_cents: 0,
+          stt_cents: 0,
+          rubric_cents: 0,
+          reserved_cents: 0,
+          total_cents: 0,
+          llm_cap_cents: 1500,
+          stt_cap_cents: 1000,
+          rubric_cap_cents: 500,
+          cap_cents: 4000,
+          gen_micros: 0,
+          gen_cap_cents: 300,
+          alert_80_sent_at: null,
+        },
+        alert_80_banner: false,
+        skills_progress: [],
+        prerequisite_gaps: [],
+        at_risk_nodes: [],
+        confidence_calibration: {
+          total_bets: 0,
+          locked_in_accuracy_pct: null,
+          honest_guessing_count: 0,
+        },
+        pending_missions: [],
+        parent_puzzles: [],
+        trophies_tamed: { count: 0, items: [] },
+        guild_progress: { completed: 0, goal: 15 },
+        top_errors: [],
+        turns_count: 0,
+        today_minutes: 0,
+        today_turns: 0,
+        week_turns: 0,
+        week_accuracy_pct: null,
+        unassisted_accuracy_pct: null,
+        first_try_choice_accuracy_pct: null,
+        assisted_turns_count: 0,
+        pacing_summary: {
+          thoughtful_pct: null,
+          week_rushed_count: 0,
+          median_response_ms: null,
+        },
+        mastered_count: 0,
+        total_nodes: NODES.length,
+        recent_sessions: [],
+        offline_prompt: buildOfflinePrompt({
+          childName: "your learner",
+          recentSkill: null,
+          topErrorLabel: null,
+          gapTitle: null,
+        }),
+      });
+    }
     const selectedChild =
       children.find((c) => c.id === requestedChildId) ?? children[0];
 
@@ -288,7 +354,8 @@ export async function GET(req: NextRequest) {
     ] = await Promise.all([
       pool.query(
         `SELECT llm_cents, stt_cents, rubric_cents, reserved_cents, total_cents,
-                llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents, alert_80_sent_at
+                llm_cap_cents, stt_cap_cents, rubric_cap_cents, cap_cents,
+                gen_micros::text AS gen_micros, gen_cap_cents, alert_80_sent_at
          FROM monthly_spend_rollups WHERE month_utc = $1`,
         [monthUtc],
       ),
@@ -334,6 +401,12 @@ export async function GET(req: NextRequest) {
         unassisted_turns: number;
         unassisted_correct: number;
         assisted_turns_count: number;
+        choice_turns: number;
+        choice_correct: number;
+        timed_turns: number;
+        thoughtful_turns: number;
+        week_rushed_count: number;
+        median_response_ms: number | null;
       }>(
         `SELECT
            COUNT(*)::int AS total_turns,
@@ -353,21 +426,59 @@ export async function GET(req: NextRequest) {
              WHERE t.created_at >= now() - interval '7 days'
                AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
                AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
-               AND COALESCE((t.response_cache->>'hint_count')::int, 0) = 0
+               AND (
+                 COALESCE((t.response_cache->>'attempt_hint_count')::int, (t.response_cache->>'hint_count')::int, 0) = 0
+                 OR t.response_cache->>'choice_reveal' = 'true'
+               )
            )::int AS unassisted_turns,
            COUNT(*) FILTER (
              WHERE t.created_at >= now() - interval '7 days'
                AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
                AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
-               AND COALESCE((t.response_cache->>'hint_count')::int, 0) = 0
+               AND (
+                 COALESCE((t.response_cache->>'attempt_hint_count')::int, (t.response_cache->>'hint_count')::int, 0) = 0
+                 OR t.response_cache->>'choice_reveal' = 'true'
+               )
                AND t.response_cache->>'correct' = 'true'
            )::int AS unassisted_correct,
            COUNT(*) FILTER (
              WHERE t.created_at >= now() - interval '7 days'
                AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
                AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
-               AND COALESCE((t.response_cache->>'hint_count')::int, 0) > 0
-           )::int AS assisted_turns_count
+               AND COALESCE((t.response_cache->>'attempt_hint_count')::int, (t.response_cache->>'hint_count')::int, 0) > 0
+           )::int AS assisted_turns_count,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND t.response_cache->>'choice_card' = 'true'
+           )::int AS choice_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') <> 'false'
+               AND COALESCE(t.response_cache->>'coach_source', '') <> 'fallback'
+               AND t.response_cache->>'choice_card' = 'true'
+               AND t.response_cache->>'correct' = 'true'
+           )::int AS choice_correct,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND (t.response_cache->>'response_time_ms') IS NOT NULL
+           )::int AS timed_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND (t.response_cache->>'response_time_ms') IS NOT NULL
+               AND COALESCE(t.response_cache->>'rushed', 'false') <> 'true'
+           )::int AS thoughtful_turns,
+           COUNT(*) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND t.response_cache->>'rushed' = 'true'
+           )::int AS week_rushed_count,
+           PERCENTILE_CONT(0.5) WITHIN GROUP (
+             ORDER BY (t.response_cache->>'response_time_ms')::numeric
+           ) FILTER (
+             WHERE t.created_at >= now() - interval '7 days'
+               AND (t.response_cache->>'response_time_ms') IS NOT NULL
+           )::int AS median_response_ms
          FROM transcript_turns t
          JOIN sessions s ON s.id = t.session_id
          WHERE s.child_id = $1`,
@@ -491,6 +602,12 @@ export async function GET(req: NextRequest) {
       unassisted_turns: 0,
       unassisted_correct: 0,
       assisted_turns_count: 0,
+      choice_turns: 0,
+      choice_correct: 0,
+      timed_turns: 0,
+      thoughtful_turns: 0,
+      week_rushed_count: 0,
+      median_response_ms: null,
     };
     const todayMinutes = Math.round((dailyCapRes.rows[0]?.used_seconds ?? 0) / 60);
     const weekAccuracyPct =
@@ -501,19 +618,36 @@ export async function GET(req: NextRequest) {
       pulseRow.unassisted_turns > 0
         ? Math.round((pulseRow.unassisted_correct / pulseRow.unassisted_turns) * 100)
         : null;
+    const firstTryChoiceAccuracyPct =
+      pulseRow.choice_turns > 0
+        ? Math.round((pulseRow.choice_correct / pulseRow.choice_turns) * 100)
+        : null;
+    const thoughtfulPct =
+      pulseRow.timed_turns > 0
+        ? Math.round((pulseRow.thoughtful_turns / pulseRow.timed_turns) * 100)
+        : null;
 
-    const spend = spendRes.rows[0] ?? {
-      llm_cents: 0,
-      stt_cents: 0,
-      rubric_cents: 0,
-      reserved_cents: 0,
-      total_cents: 0,
-      llm_cap_cents: 1500,
-      stt_cap_cents: 1000,
-      rubric_cap_cents: 500,
-      cap_cents: 4000,
-      alert_80_sent_at: null,
-    };
+    const spendRaw = spendRes.rows[0];
+    const spend = spendRaw
+      ? {
+          ...spendRaw,
+          gen_micros: Number(spendRaw.gen_micros ?? 0),
+          gen_cap_cents: Number(spendRaw.gen_cap_cents ?? 300),
+        }
+      : {
+          llm_cents: 0,
+          stt_cents: 0,
+          rubric_cents: 0,
+          reserved_cents: 0,
+          total_cents: 0,
+          llm_cap_cents: 1500,
+          stt_cap_cents: 1000,
+          rubric_cap_cents: 500,
+          cap_cents: 4000,
+          gen_micros: 0,
+          gen_cap_cents: 300,
+          alert_80_sent_at: null,
+        };
 
     const recentSkill =
       recentSessions.find((s) => s.skills_practiced.length > 0)?.skills_practiced[0] ??
@@ -531,7 +665,13 @@ export async function GET(req: NextRequest) {
       week_turns: pulseRow.week_turns,
       week_accuracy_pct: weekAccuracyPct,
       unassisted_accuracy_pct: unassistedAccuracyPct,
+      first_try_choice_accuracy_pct: firstTryChoiceAccuracyPct,
       assisted_turns_count: pulseRow.assisted_turns_count,
+      pacing_summary: {
+        thoughtful_pct: thoughtfulPct,
+        week_rushed_count: pulseRow.week_rushed_count,
+        median_response_ms: pulseRow.median_response_ms,
+      },
       mastered_count: masteredCount,
       total_nodes: NODES.length,
       spend,

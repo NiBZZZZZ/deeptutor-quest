@@ -27,6 +27,17 @@ function estimateCostMicros(inputTokens: number, outputTokens: number): number {
   );
 }
 
+function stripJsonFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("```")) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+  }
+  return trimmed;
+}
+
 /**
  * Generates and persists a batch of validated, non-duplicate Track B cards in Postgres.
  * Enforces advisory lock coalescing, per-child rate limits, microdollar budget reservation,
@@ -46,44 +57,50 @@ export async function maybeReplenishTrackBCards(params: {
     return { inserted: [], skippedReason: "disabled" };
   }
 
-  // Per-child sliding window & daily caps
-  const rateRes = await pool.query<{ recent_5m: string; recent_day: string }>(
-    `SELECT
-       COUNT(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::text AS recent_5m,
-       COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS recent_day
-     FROM generated_cards
-     WHERE created_for_child_id = $1`,
-    [childId],
-  );
-  const recent5m = Number(rateRes.rows[0]?.recent_5m ?? 0);
-  const recentDay = Number(rateRes.rows[0]?.recent_day ?? 0);
-  if (recent5m >= MAX_GEN_PER_CHILD_5MIN * 4) {
-    return { inserted: [], skippedReason: "rate_limit_5m" };
-  }
-  if (recentDay >= MAX_GEN_PER_CHILD_DAY) {
-    return { inserted: [], skippedReason: "rate_limit_day" };
-  }
-
-  // Advisory lock row in card_gen_locks (45s TTL)
-  const lockKey = `${node.id}:${gradeBand}`;
-  const lockRes = await pool.query<{ lock_key: string }>(
-    `INSERT INTO card_gen_locks (lock_key, locked_until)
-     VALUES ($1, now() + interval '45 seconds')
-     ON CONFLICT (lock_key) DO UPDATE
-       SET locked_until = now() + interval '45 seconds'
-       WHERE card_gen_locks.locked_until < now()
-     RETURNING lock_key`,
-    [lockKey],
-  );
-  if (!lockRes.rowCount || lockRes.rowCount === 0) {
-    return { inserted: [], skippedReason: "lock_held" };
-  }
-
+  let lockKey = "";
+  let lockedUntil: string | Date | null = null;
   const monthUtc = getCurrentMonthUtc();
-  const estMicros = count * 600; // ~0.06c/card worst-case reservation for Flash-Lite
   let reservedMicros = 0;
+  let totalInTokens = 0;
+  let totalOutTokens = 0;
+  let modelUsed = getCoachModel();
 
   try {
+    // Per-child sliding window & daily caps
+    const rateRes = await pool.query<{ recent_5m: string; recent_day: string }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE created_at >= now() - interval '5 minutes')::text AS recent_5m,
+         COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours')::text AS recent_day
+       FROM generated_cards
+       WHERE created_for_child_id = $1`,
+      [childId],
+    );
+    const recent5m = Number(rateRes.rows[0]?.recent_5m ?? 0);
+    const recentDay = Number(rateRes.rows[0]?.recent_day ?? 0);
+    if (recent5m >= MAX_GEN_PER_CHILD_5MIN * 4) {
+      return { inserted: [], skippedReason: "rate_limit_5m" };
+    }
+    if (recentDay >= MAX_GEN_PER_CHILD_DAY) {
+      return { inserted: [], skippedReason: "rate_limit_day" };
+    }
+
+    // Advisory lock row in card_gen_locks (45s TTL)
+    lockKey = `${node.id}:${gradeBand}`;
+    const lockRes = await pool.query<{ lock_key: string; locked_until: string | Date }>(
+      `INSERT INTO card_gen_locks (lock_key, locked_until)
+       VALUES ($1, now() + interval '45 seconds')
+       ON CONFLICT (lock_key) DO UPDATE
+         SET locked_until = now() + interval '45 seconds'
+         WHERE card_gen_locks.locked_until < now()
+       RETURNING lock_key, locked_until`,
+      [lockKey],
+    );
+    if (!lockRes.rowCount || lockRes.rowCount === 0) {
+      return { inserted: [], skippedReason: "lock_held" };
+    }
+    lockedUntil = lockRes.rows[0].locked_until;
+
+    const estMicros = count * 600; // ~0.06c/card worst-case reservation for Flash-Lite
     const reservation = await reserveGenMicros(monthUtc, estMicros, pool);
     if (!reservation.allowed) {
       return { inserted: [], skippedReason: "budget_cap" };
@@ -96,6 +113,7 @@ export async function maybeReplenishTrackBCards(params: {
     const sampleCard = staticExamples[0];
     const cardMode = sampleCard?.card_mode;
     const rung = sampleCard?.rung ?? node.rung;
+    const effectiveCardMode = cardMode ?? (rung === 1 ? "tap_sentence" : undefined);
 
     const existingRes = await pool.query<{
       title_hash: string;
@@ -123,16 +141,16 @@ export async function maybeReplenishTrackBCards(params: {
       "You are an expert K-12 curriculum author creating brand-new, age-safe, unambiguous reading & critical thinking cards.",
       `Target grade band: ${gradeBand}.`,
       `Skill node: ${node.id} — ${node.title}.`,
-      cardMode ? `Card mode: ${cardMode}.` : `Rung: ${rung}.`,
+      effectiveCardMode ? `Card mode: ${effectiveCardMode}.` : `Rung: ${rung}.`,
       "Output ONLY a JSON object with a single key `cards` containing an array of card objects matching the example schema.",
       "Every sentence in `sentences` must end with punctuation (., !, or ?) and be unique.",
-      cardMode === "source_check"
+      effectiveCardMode === "source_check"
         ? "For source_check: include `source_log` (3-4 short facts), `supported_by_log_index` (length = sentences.length, null ONLY at `correct_sentence_index`), and `correct_sentence_index` pointing to the single hallucinated sentence."
         : "",
-      cardMode === "weasel_xray"
+      effectiveCardMode === "weasel_xray"
         ? "For weasel_xray: include exactly 4 `weasel_options` that each appear VERBATIM inside the passage, with `correct_weasel_index` pointing to the single vague/weasel hedge phrase."
         : "",
-      cardMode === "stamp_sort"
+      effectiveCardMode === "stamp_sort"
         ? "For stamp_sort: include exactly 3 `statements` with one FACT, one INFERENCE, and one OPINION (all 3 labels distinct)."
         : "",
       `Spread correct answers across indices [${targetIndices}].`,
@@ -178,17 +196,27 @@ export async function maybeReplenishTrackBCards(params: {
       timeoutMs,
     });
 
-    let totalInTokens = batchRes.inputTokens;
-    let totalOutTokens = batchRes.outputTokens;
+    totalInTokens = batchRes.inputTokens;
+    totalOutTokens = batchRes.outputTokens;
+    modelUsed = batchRes.model || getCoachModel();
     const inserted: TrackBCard[] = [];
 
     let rawCards: unknown[] = [];
     try {
-      const parsed = JSON.parse(batchRes.rawText) as { cards?: unknown[] };
+      const parsed = JSON.parse(stripJsonFences(batchRes.rawText)) as { cards?: unknown[] };
       rawCards = Array.isArray(parsed.cards) ? parsed.cards : [];
     } catch {
       rawCards = [];
     }
+
+    const stage1Passed: Array<{
+      cardSeed: string;
+      card: TrackBCard;
+      titleHash: string;
+      contentHash: string;
+      public_payload: Record<string, unknown>;
+      grading_payload: Record<string, unknown>;
+    }> = [];
 
     for (const candidate of rawCards.slice(0, count)) {
       const cardSeed = `gen:${randomUUID()}`;
@@ -196,7 +224,7 @@ export async function maybeReplenishTrackBCards(params: {
         nodeId: node.id,
         cardSeed,
         rung,
-        cardMode,
+        cardMode: effectiveCardMode,
         gradeBand,
         existingHashes,
         existingTitles,
@@ -206,23 +234,47 @@ export async function maybeReplenishTrackBCards(params: {
       const { public_payload, grading_payload } = splitPublicAndGradingPayload(
         validated.value.card,
       );
+      stage1Passed.push({
+        cardSeed,
+        card: validated.value.card,
+        titleHash: validated.value.titleHash,
+        contentHash: validated.value.contentHash,
+        public_payload,
+        grading_payload,
+      });
+      existingHashes.add(validated.value.titleHash);
+      existingHashes.add(validated.value.contentHash);
+      existingTitles.push(validated.value.card.title);
+    }
 
-      // Stage 2: Blind self-consistency verification for deterministic modes
-      if (
-        cardMode === "source_check" ||
-        cardMode === "tap_sentence" ||
-        cardMode === "weasel_xray" ||
-        cardMode === "stamp_sort"
-      ) {
-        const verified = await verifyCardBlindly({
-          cardMode,
-          publicPayload: public_payload,
-          gradingPayload: grading_payload,
-        });
-        totalInTokens += verified.inputTokens;
-        totalOutTokens += verified.outputTokens;
-        if (!verified.ok) continue;
-      }
+    const needsBlindVerify =
+      effectiveCardMode === "source_check" ||
+      effectiveCardMode === "tap_sentence" ||
+      effectiveCardMode === "weasel_xray" ||
+      effectiveCardMode === "stamp_sort";
+
+    const verifiedResults = needsBlindVerify
+      ? await Promise.allSettled(
+          stage1Passed.map((item) =>
+            verifyCardBlindly({
+              cardMode: effectiveCardMode,
+              publicPayload: item.public_payload,
+              gradingPayload: item.grading_payload,
+            }),
+          ),
+        )
+      : stage1Passed.map(() => ({
+          status: "fulfilled" as const,
+          value: { ok: true, inputTokens: 0, outputTokens: 0 },
+        }));
+
+    for (let i = 0; i < stage1Passed.length; i += 1) {
+      const item = stage1Passed[i];
+      const v = verifiedResults[i];
+      if (v.status !== "fulfilled") continue;
+      totalInTokens += v.value.inputTokens;
+      totalOutTokens += v.value.outputTokens;
+      if (!v.value.ok) continue;
 
       const ins = await pool.query<{ card_seed: string }>(
         `INSERT INTO generated_cards (
@@ -233,65 +285,52 @@ export async function maybeReplenishTrackBCards(params: {
         ON CONFLICT (node_id, title_hash) DO NOTHING
         RETURNING card_seed`,
         [
-          cardSeed,
+          item.cardSeed,
           node.id,
           gradeBand,
-          cardMode ?? "default",
+          effectiveCardMode ?? "default",
           rung,
-          validated.value.titleHash,
-          validated.value.contentHash,
-          JSON.stringify(public_payload),
-          JSON.stringify(grading_payload),
-          batchRes.model || getCoachModel(),
+          item.titleHash,
+          item.contentHash,
+          JSON.stringify(item.public_payload),
+          JSON.stringify(item.grading_payload),
+          modelUsed,
           childId,
         ],
       );
       if (ins.rowCount && ins.rowCount > 0) {
-        existingHashes.add(validated.value.titleHash);
-        existingHashes.add(validated.value.contentHash);
-        existingTitles.push(validated.value.card.title);
-        inserted.push(validated.value.card);
+        inserted.push(item.card);
       }
     }
 
-    const actualMicros = estimateCostMicros(totalInTokens, totalOutTokens);
-    await reconcileGenMicros(
-      monthUtc,
-      reservedMicros,
-      actualMicros,
-      {
-        monthUtc,
-        vendor: "gemini",
-        modelOrStt: batchRes.model || getCoachModel(),
-        inputUnits: totalInTokens,
-        outputUnits: totalOutTokens,
-      },
-      pool,
-    );
-    reservedMicros = 0;
-
     return { inserted };
   } catch (err) {
+    console.warn("[ai-card-gen] replenishment skipped:", err);
+    return { inserted: [], skippedReason: "error" };
+  } finally {
     if (reservedMicros > 0) {
+      const actualMicros = estimateCostMicros(totalInTokens, totalOutTokens);
       await reconcileGenMicros(
         monthUtc,
         reservedMicros,
-        0,
+        totalInTokens > 0 || totalOutTokens > 0 ? actualMicros : 0,
         {
           monthUtc,
           vendor: "gemini",
-          modelOrStt: getCoachModel(),
-          inputUnits: 0,
-          outputUnits: 0,
+          modelOrStt: modelUsed,
+          inputUnits: totalInTokens,
+          outputUnits: totalOutTokens,
         },
         pool,
       ).catch(() => {});
     }
-    console.warn("[ai-card-gen] replenishment skipped:", err);
-    return { inserted: [], skippedReason: "error" };
-  } finally {
-    await pool
-      .query(`DELETE FROM card_gen_locks WHERE lock_key = $1`, [lockKey])
-      .catch(() => {});
+    if (lockKey && lockedUntil) {
+      await pool
+        .query(
+          `DELETE FROM card_gen_locks WHERE lock_key = $1 AND locked_until = $2`,
+          [lockKey, lockedUntil],
+        )
+        .catch(() => {});
+    }
   }
 }

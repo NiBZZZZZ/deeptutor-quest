@@ -167,13 +167,19 @@ export function validateGeneratedTrackBCard(
     ) {
       return { ok: false, reason: "invalid_correct_sentence_index" };
     }
-    if (c.supported_by_log_index && c.supported_by_log_index.length === sentences.length) {
-      const nulls = c.supported_by_log_index
-        .map((v, i) => (v === null ? i : -1))
-        .filter((i) => i >= 0);
-      if (nulls.length !== 1 || nulls[0] !== c.correct_sentence_index) {
-        return { ok: false, reason: "source_check_null_mapping_mismatch" };
+    if (!c.supported_by_log_index || c.supported_by_log_index.length !== sentences.length) {
+      return { ok: false, reason: "source_check_missing_or_wrong_length_log_index" };
+    }
+    for (const v of c.supported_by_log_index) {
+      if (v !== null && (v < 0 || v >= c.source_log.length)) {
+        return { ok: false, reason: "source_check_log_index_out_of_bounds" };
       }
+    }
+    const nulls = c.supported_by_log_index
+      .map((v, i) => (v === null ? i : -1))
+      .filter((i) => i >= 0);
+    if (nulls.length !== 1 || nulls[0] !== c.correct_sentence_index) {
+      return { ok: false, reason: "source_check_null_mapping_mismatch" };
     }
     const targetSent = normText(sentences[c.correct_sentence_index]);
     if (c.source_log.some((entry) => jaccardTrigrams(targetSent, entry) > 0.85)) {
@@ -246,7 +252,14 @@ export function validateGeneratedTrackBCard(
     if (!c.left_pole || !c.right_pole || !c.if_stretch) {
       return { ok: false, reason: "missing_concept_line_fields" };
     }
-  } else if (opts.rung >= 2) {
+  }
+  if (
+    opts.rung >= 2 &&
+    mode !== "source_check" &&
+    mode !== "tap_sentence" &&
+    mode !== "weasel_xray" &&
+    mode !== "stamp_sort"
+  ) {
     if (!c.rubric_digest || c.rubric_digest.length < 15) {
       return { ok: false, reason: "missing_rubric_digest" };
     }

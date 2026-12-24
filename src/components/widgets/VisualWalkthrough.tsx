@@ -42,6 +42,7 @@ export function VisualWalkthrough({
   if (variant === "choice_reveal") {
     const readText = [
       headerText ?? "Good try! Let's look at the clue.",
+      !whyWrong && pickedLabel ? `Your pick: ${pickedLabel}` : "",
       whyWrong ? `Why your pick didn't fit: ${whyWrong}` : "",
       whyClue ? `The clue to spot: ${whyClue}` : "",
       canonicalAnswer ? `Best answer: ${canonicalAnswer}` : "",
@@ -72,7 +73,9 @@ export function VisualWalkthrough({
 
         {(whyWrong || pickedLabel) && (
           <div className="rounded-xl border border-rose-200 bg-rose-50/80 px-3 py-2 text-sm text-rose-950">
-            <span className="font-bold">Why your pick didn&apos;t fit: </span>
+            <span className="font-bold">
+              {whyWrong ? "Why your pick didn't fit: " : "Your pick: "}
+            </span>
             <span>{whyWrong ?? pickedLabel}</span>
           </div>
         )}

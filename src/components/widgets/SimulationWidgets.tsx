@@ -101,13 +101,13 @@ export function LogicCircuitWidget({
             <button
               key={inp.id}
               type="button"
-              disabled={inp.locked}
+              disabled={inp.locked || disabled}
               onClick={() => toggleInput(inp.id)}
               className={`min-h-11 rounded-xl border px-3 py-2 text-left transition ${
                 active
                   ? "border-emerald-400 bg-emerald-500/20 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.35)]"
                   : "border-slate-700 bg-slate-900 text-slate-300"
-              } ${inp.locked ? "cursor-default opacity-80" : "hover:border-sky-400"}`}
+              } ${inp.locked || disabled ? "cursor-default opacity-80" : "hover:border-sky-400"}`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold">{inp.label}</span>
@@ -134,7 +134,7 @@ export function LogicCircuitWidget({
               <div key={g.id} className="flex items-center gap-2">
                 <div
                   className={`h-1 w-8 rounded-full transition ${
-                    out === 1
+                    showOutput && out === 1
                       ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]"
                       : "bg-slate-700"
                   }`}
@@ -153,7 +153,7 @@ export function LogicCircuitWidget({
                 </div>
                 <div
                   className={`h-1 w-8 rounded-full transition ${
-                    out === 1 && allResolved
+                    showOutput && out === 1 && allResolved
                       ? "bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]"
                       : "bg-slate-700"
                   }`}
@@ -163,12 +163,12 @@ export function LogicCircuitWidget({
           })}
           <div
             className={`flex h-12 w-12 items-center justify-center rounded-full border-2 text-sm font-extrabold transition ${
-              allResolved && outputBit === 1
+              showOutput && allResolved && outputBit === 1
                 ? "border-emerald-300 bg-emerald-400 text-slate-950 shadow-[0_0_24px_rgba(52,211,153,0.9)]"
                 : "border-slate-600 bg-slate-800 text-slate-400"
             }`}
           >
-            {allResolved ? outputBit : "?"}
+            {showOutput && allResolved ? outputBit : "?"}
           </div>
         </div>
       </div>
@@ -179,12 +179,13 @@ export function LogicCircuitWidget({
             <button
               key={op}
               type="button"
+              disabled={disabled}
               onClick={() => selectGate(op)}
               className={`min-h-11 rounded-xl border text-sm font-extrabold transition ${
                 pickedGate === op
                   ? "border-amber-300 bg-amber-400 text-slate-950"
                   : "border-slate-700 bg-slate-800 text-white hover:border-amber-400"
-              }`}
+              } ${disabled ? "cursor-default opacity-70" : ""}`}
             >
               {op}
             </button>

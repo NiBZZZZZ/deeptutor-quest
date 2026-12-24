@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
 interface ReportDomainRow {
@@ -41,9 +41,15 @@ interface ProgressReportPayload {
     active_minutes?: number;
     turns?: number;
     accuracy_pct?: number | null;
+    first_try_choice_accuracy_pct?: number | null;
     unassisted_accuracy_pct?: number | null;
     mastered_count?: number;
     total_nodes?: number;
+  };
+  pacing_summary?: {
+    thoughtful_pct?: number | null;
+    avg_seconds?: number | null;
+    rushed_count?: number;
   };
   domains?: ReportDomainRow[];
   skills?: ReportSkillRow[];
@@ -128,6 +134,20 @@ function buildReportCsv(report: ProgressReportPayload): string {
       .map(csvEscape)
       .join(","),
   );
+  lines.push(
+    [
+      "Summary",
+      "First-Try Choice Accuracy %",
+      totals.first_try_choice_accuracy_pct ?? "",
+      "Thoughtful Pace %",
+      report.pacing_summary?.thoughtful_pct ?? "",
+      typeof report.pacing_summary?.avg_seconds === "number"
+        ? `Avg ${report.pacing_summary.avg_seconds}s`
+        : "",
+    ]
+      .map(csvEscape)
+      .join(","),
+  );
 
   lines.push("");
   lines.push("Domain,Mastered,In Progress,Total,Turns,Accuracy %");
@@ -169,6 +189,7 @@ function buildReportCsv(report: ProgressReportPayload): string {
 }
 
 function ReportContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const childId = searchParams.get("child_id");
   const initialDays = Number(searchParams.get("days") ?? "30");
@@ -189,6 +210,10 @@ function ReportContent() {
         if (childId) params.set("child_id", childId);
         params.set("days", String(days));
         const res = await fetch(`/api/parent/report?${params.toString()}`);
+        if (res.status === 401 || res.status === 403) {
+          router.replace("/parent/login");
+          return;
+        }
         if (!res.ok) {
           throw new Error("Could not load progress report.");
         }
@@ -351,7 +376,15 @@ function ReportContent() {
                 {typeof totals.unassisted_accuracy_pct === "number"
                   ? `${totals.unassisted_accuracy_pct}% unassisted`
                   : "overall rate"}
+                {typeof totals.first_try_choice_accuracy_pct === "number"
+                  ? ` · ${totals.first_try_choice_accuracy_pct}% first-try choice`
+                  : ""}
               </p>
+              {typeof report?.pacing_summary?.thoughtful_pct === "number" && (
+                <p className="mt-0.5 text-[11px] font-medium text-slate-600">
+                  Thoughtful pace: {report.pacing_summary.thoughtful_pct}%
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">

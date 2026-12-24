@@ -61,6 +61,10 @@ interface ActiveCardResponse {
   recommended_mode?: "recharge" | "frontier" | "boss";
   recommended_reason?: string;
   boss_shield_index?: 1 | 2 | 3;
+  is_fresh_ai?: boolean;
+  anti_guess_policy?: "choice_reveal" | "retry" | "standard";
+  streak_target?: number;
+  min_think_ms?: number;
 }
 
 interface NodeProgressSummary {
@@ -125,6 +129,12 @@ export default function PlayPage() {
   const [walkthroughChecked, setWalkthroughChecked] = useState(false);
   const [solved, setSolved] = useState(false);
   const [walkthrough, setWalkthrough] = useState(false);
+  const [choiceReveal, setChoiceReveal] = useState<{
+    pickedAnswer?: string;
+    whyClue?: string;
+    rushed?: boolean;
+  } | null>(null);
+  const [rushCooldownUntil, setRushCooldownUntil] = useState<number>(0);
   const [submitting, setSubmitting] = useState(false);
   const [isBossAttempt, setIsBossAttempt] = useState(false);
   const [bossTargetNodeId, setBossTargetNodeId] = useState<string | null>(null);
@@ -141,6 +151,8 @@ export default function PlayPage() {
   const [lastXpEarned, setLastXpEarned] = useState<number>(0);
   const lastWrongAtRef = useRef<number>(0);
   const loadSeqRef = useRef(0);
+  const seenSeedsRef = useRef<string[]>([]);
+  const cardLoadedAtRef = useRef<number>(Date.now());
   const [cardError, setCardError] = useState<string | null>(null);
   const [rushNudge, setRushNudge] = useState<string | null>(null);
   const [rankUpBanner, setRankUpBanner] = useState<string | null>(null);
@@ -259,6 +271,10 @@ export default function PlayPage() {
       if (seq !== loadSeqRef.current) return;
       setActiveCard(data);
       setActiveNodeId(data.node.id);
+      cardLoadedAtRef.current = Date.now();
+      if (data.card_seed && !seenSeedsRef.current.includes(data.card_seed)) {
+        seenSeedsRef.current = [...seenSeedsRef.current.slice(-29), data.card_seed];
+      }
     } catch {
       if (seq === loadSeqRef.current) {
         setCardError("Couldn't load the next problem. Tap Try Again.");
@@ -305,6 +321,7 @@ export default function PlayPage() {
       challengeId?: string;
       preserveReflectionTag?: boolean;
       resetShields?: boolean;
+      forceSwap?: boolean;
       mapNodesOverride?: QuestMapNodeView[];
     },
   ) {
@@ -331,6 +348,8 @@ export default function PlayPage() {
     setWalkthroughChecked(false);
     setSolved(false);
     setWalkthrough(false);
+    setChoiceReveal(null);
+    setRushCooldownUntil(0);
     setBossBlocked(false);
     setRushNudge(null);
     setChallengeSentMsg(null);
@@ -369,6 +388,10 @@ export default function PlayPage() {
     const query = new URLSearchParams({ node_id: nodeId });
     if (opts?.cardSeed) query.set("card_seed", opts.cardSeed);
     if (opts?.prevSeed) query.set("prev_seed", opts.prevSeed);
+    if (opts?.forceSwap) query.set("force_swap", "true");
+    if (seenSeedsRef.current.length > 0) {
+      query.set("exclude_seeds", seenSeedsRef.current.slice(-30).join(","));
+    }
     if (mode === "teach_rookie") {
       query.set("mode", "rookie");
     } else if (bossMode) {
@@ -389,6 +412,10 @@ export default function PlayPage() {
       const data = (await res.json()) as ActiveCardResponse;
       if (seq !== loadSeqRef.current) return;
       setActiveCard(data);
+      cardLoadedAtRef.current = Date.now();
+      if (data.card_seed && !seenSeedsRef.current.includes(data.card_seed)) {
+        seenSeedsRef.current = [...seenSeedsRef.current.slice(-29), data.card_seed];
+      }
       if (data.card_mode === "teach_rookie") setActiveMode("teach_rookie");
     } catch {
       if (seq === loadSeqRef.current) {
@@ -568,8 +595,45 @@ export default function PlayPage() {
   }
 
   async function handleSwitchKid() {
+    loadSeqRef.current += 1;
+    seenSeedsRef.current = [];
+    lastWrongAtRef.current = 0;
     await fetch("/api/child/lock", { method: "POST" });
     setActiveChild(null);
+    setActiveCard(null);
+    setAnswer("");
+    setFeedback(null);
+    setRubricResult(null);
+    setSolved(false);
+    setWalkthrough(false);
+    setChoiceReveal(null);
+    setWalkthroughSteps([]);
+    setCanonicalAnswer(undefined);
+    setWalkthroughChecked(false);
+    setRushNudge(null);
+    setRushCooldownUntil(0);
+    setCardError(null);
+    setRankUpBanner(null);
+    setHintCount(0);
+    setAttemptCount(0);
+    setConfidence(undefined);
+    setReflectionTag(undefined);
+    setIsBossAttempt(false);
+    setBossTargetNodeId(null);
+    setBossShields(TOTAL_BOSS_SHIELDS);
+    setBossDefeated(false);
+    setBossBlocked(false);
+    setGauntletActive(false);
+    setGauntletDomains([]);
+    setGauntletScore(0);
+    setGauntletSummary(null);
+    setSteelmanCleared(false);
+    setDebateRound(1);
+    setDebateObjection(null);
+    setShowStudio(false);
+    setShowTrophies(false);
+    setActiveChallengeId(null);
+    setChallengeSentMsg(null);
     setShowPlacement(false);
     setPlacementSummary(null);
     setWrapped(false);
@@ -678,10 +742,20 @@ export default function PlayPage() {
   }
 
   async function submitAnswer(value: string, mode: InputMode) {
-    if (!activeCard || !value.trim() || submitting || solved) return;
+    if (!activeCard || !value.trim() || submitting || solved || walkthrough) return;
+    if (rushCooldownUntil > Date.now()) {
+      const secs = Math.ceil((rushCooldownUntil - Date.now()) / 1000);
+      setRushNudge(`Take a quick breath! Try again in ${secs}s.`);
+      return;
+    }
+    const elapsedMs = Math.max(0, Date.now() - cardLoadedAtRef.current);
     setSubmitting(true);
     setAttemptCount((c) => c + 1);
     try {
+      const minThink = activeCard.min_think_ms ?? 0;
+      if (minThink > 0 && elapsedMs < minThink && activeCard.anti_guess_policy === "choice_reveal") {
+        await new Promise((r) => setTimeout(r, Math.min(800, minThink - elapsedMs)));
+      }
       const prevRankLevel = getRankForXp(
         activeChild?.xp ?? 0,
         activeChild?.theme ?? "anime_guild",
@@ -702,6 +776,7 @@ export default function PlayPage() {
           answer: value,
           input_mode: mode,
           hint_count: hintCount,
+          response_time_ms: elapsedMs,
           is_boss_attempt: isBossAttempt,
           boss_shield_index: currentShieldIndex,
           ...(isBossAttempt && !gauntletActive && bossTargetNodeId
@@ -738,6 +813,18 @@ export default function PlayPage() {
       };
 
       if (!res.ok) {
+        if (
+          res.status === 410 ||
+          res.status === 409 ||
+          (data as { swap_required?: boolean }).swap_required
+        ) {
+          void loadCard(activeCard.node.id, {
+            mode: activeMode,
+            prevSeed: activeCard.card_seed,
+            forceSwap: true,
+          });
+          return;
+        }
         setFeedback(
           data.error ?? "Something went wrong checking your answer. Please try again.",
         );
@@ -778,12 +865,6 @@ export default function PlayPage() {
         setAnswer("");
         return;
       }
-      if (!res.ok) {
-        setFeedback(
-          data.error ?? "Something went wrong checking your answer. Please try again.",
-        );
-        return;
-      }
 
       if (isDebateMode && data.debate_objection) {
         setDebateObjection(data.debate_objection);
@@ -792,11 +873,27 @@ export default function PlayPage() {
         return;
       }
 
-      if ((data as { choice_reveal?: boolean; swap_required?: boolean }).choice_reveal || (data as { swap_required?: boolean }).swap_required) {
+      const ext = data as {
+        choice_reveal?: boolean;
+        swap_required?: boolean;
+        why_clue?: string;
+        rushed?: boolean;
+      };
+      if (ext.rushed) {
+        setRushCooldownUntil(Date.now() + 5000);
+        setRushNudge("Take 5 seconds to read the clue before trying again!");
+      }
+      if (ext.choice_reveal || ext.swap_required) {
         setWalkthrough(true);
+        setWalkthroughChecked(true);
         setCanonicalAnswer(data.canonical_answer);
         setWalkthroughSteps(data.walkthrough_steps ?? []);
-        setFeedback((data as { why_clue?: string }).why_clue ?? data.reply ?? "Let's check the clue together.");
+        setChoiceReveal({
+          pickedAnswer: value,
+          whyClue: ext.why_clue ?? data.reply,
+          rushed: Boolean(ext.rushed),
+        });
+        setFeedback(ext.why_clue ?? data.reply ?? "Let's check the clue together.");
         setHintCount(1);
         return;
       }
@@ -1535,6 +1632,11 @@ export default function PlayPage() {
                       Today&apos;s Pick
                     </span>
                   )}
+                  {activeCard.is_fresh_ai && (
+                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-800">
+                      ✨ {lexicon.freshBadge ?? "Fresh AI"}
+                    </span>
+                  )}
                   {nodeProgress &&
                     activeCard.node.id === activeNodeId &&
                     !isBossAttempt &&
@@ -1542,7 +1644,7 @@ export default function PlayPage() {
                     activeMode === "solve" &&
                     activeMapNode?.status !== "mastered" && (
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                        Streak: {Math.min(3, nodeProgress.streak)}/3
+                        Streak: {Math.min(activeCard.streak_target ?? 3, nodeProgress.streak)}/{activeCard.streak_target ?? 3}
                       </span>
                     )}
                 </div>
@@ -1570,6 +1672,7 @@ export default function PlayPage() {
                       void loadCard(activeCard.node.id, {
                         mode: activeMode,
                         prevSeed: activeCard.card_seed,
+                        forceSwap: true,
                       })
                     }
                     className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
@@ -1626,9 +1729,19 @@ export default function PlayPage() {
                 cardSeed={activeCard.card_seed}
                 widget={activeCard.widget}
                 selectedAnswer={answer}
-                onSelectAnswer={setAnswer}
+                onSelectAnswer={(val) => {
+                  if (solved || walkthrough) return;
+                  setAnswer(val);
+                }}
                 onSubmit={() => void submitAnswer(answer, "text")}
                 replayMode={solved || walkthrough}
+                disabled={solved || walkthrough}
+                revealState={
+                  choiceReveal
+                    ? { picked: choiceReveal.pickedAnswer ?? answer, correct: canonicalAnswer ?? "" }
+                    : undefined
+                }
+                showHints={hintCount > 0 || walkthrough}
               />
             )}
             {activeCard.track === "A" &&
@@ -1646,11 +1759,15 @@ export default function PlayPage() {
                 key={`${activeCard.card_seed}-${steelmanCleared ? "d" : "s"}-${debateRound}`}
                 card={activeCard.card}
                 value={answer}
-                onChange={setAnswer}
+                onChange={(val) => {
+                  if (solved || walkthrough) return;
+                  setAnswer(val);
+                }}
                 onSubmit={() => void submitAnswer(answer, "text")}
                 steelmanCleared={steelmanCleared}
                 debateRound={debateRound}
                 debateObjection={debateObjection}
+                disabled={solved || walkthrough}
               />
             )}
 
@@ -1658,45 +1775,115 @@ export default function PlayPage() {
 
             {walkthrough ? (
               <div className="space-y-3">
-                <VisualWalkthrough
-                  canonicalAnswer={canonicalAnswer}
-                  steps={walkthroughSteps}
-                  fallbackReply={feedback ?? undefined}
-                  requireCheck={walkthroughSteps.length > 0 && !walkthroughChecked}
-                  onCheckComplete={() => setWalkthroughChecked(true)}
-                />
-                <div className="flex flex-wrap gap-2">
-                  <span className="self-center text-xs font-semibold text-slate-500">
-                    What tricked you?
-                  </span>
-                  {REFLECTION_CHIPS.map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => setReflectionTag(chip)}
-                      className={`min-h-11 rounded-full border px-3 text-xs font-semibold ${
-                        reflectionTag === chip
-                          ? "border-indigo-600 bg-indigo-600 text-white"
-                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                      }`}
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
+                {choiceReveal ? (
+                  <VisualWalkthrough
+                    variant="choice_reveal"
+                    pickedLabel={choiceReveal.pickedAnswer}
+                    whyClue={choiceReveal.whyClue}
+                    canonicalAnswer={canonicalAnswer}
+                    steps={walkthroughSteps}
+                    fallbackReply={feedback ?? undefined}
+                    autoRead={autoReadAloud}
+                  />
+                ) : (
+                  <VisualWalkthrough
+                    canonicalAnswer={canonicalAnswer}
+                    steps={walkthroughSteps}
+                    fallbackReply={feedback ?? undefined}
+                    requireCheck={walkthroughSteps.length > 0 && !walkthroughChecked}
+                    onCheckComplete={() => setWalkthroughChecked(true)}
+                  />
+                )}
+                {activeCard.track === "A" && uxSkin !== "early_reader" && !choiceReveal && (
+                  <div className="flex flex-wrap gap-2">
+                    <span className="self-center text-xs font-semibold text-slate-500">
+                      What tricked you?
+                    </span>
+                    {REFLECTION_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => setReflectionTag(chip)}
+                        className={`min-h-11 rounded-full border px-3 text-xs font-semibold ${
+                          reflectionTag === chip
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
-                    disabled={walkthroughSteps.length > 0 && !walkthroughChecked}
-                    onClick={() =>
+                    disabled={!choiceReveal && walkthroughSteps.length > 0 && !walkthroughChecked}
+                    onClick={() => {
+                      if (gauntletActive) {
+                        const nextDomains = [...gauntletDomains, activeCard.node.domain_tag];
+                        setGauntletDomains(nextDomains);
+                        if (nextDomains.length < 3) {
+                          void fetch(
+                            `/api/session/next-card?mode=gauntlet&exclude_domains=${encodeURIComponent(nextDomains.join(","))}`,
+                          )
+                            .then((r) => (r.ok ? r.json() : null))
+                            .then((nextData: ActiveCardResponse | null) => {
+                              if (!nextData) return;
+                              setActiveCard(nextData);
+                              setActiveNodeId(nextData.node.id);
+                              cardLoadedAtRef.current = Date.now();
+                              setAnswer("");
+                              setFeedback(null);
+                              setWalkthrough(false);
+                              setChoiceReveal(null);
+                              setWalkthroughSteps([]);
+                              setCanonicalAnswer(undefined);
+                              setHintCount(0);
+                              setAttemptCount(0);
+                              setConfidence(undefined);
+                            });
+                        } else {
+                          void fetch("/api/gauntlet", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ domains: nextDomains, score: gauntletScore }),
+                          })
+                            .then((r) => (r.ok ? r.json() : {}))
+                            .then(
+                              (gData: { xp_awarded?: number; already_claimed_today?: boolean }) => {
+                                const gXp = gData.xp_awarded ?? 0;
+                                if (gXp > 0) {
+                                  setSessionXpCount((x) => x + gXp);
+                                  setActiveChild((prev) =>
+                                    prev ? { ...prev, xp: prev.xp + gXp } : prev,
+                                  );
+                                }
+                                setSolved(true);
+                                setWalkthrough(false);
+                                setChoiceReveal(null);
+                                setGauntletSummary({
+                                  score: gauntletScore,
+                                  domains: nextDomains,
+                                  xp_awarded: gXp,
+                                  already_claimed_today: Boolean(gData.already_claimed_today),
+                                });
+                              },
+                            );
+                        }
+                        return;
+                      }
                       void loadCard(activeCard.node.id, {
                         prevSeed: activeCard.card_seed,
+                        forceSwap: true,
                         preserveReflectionTag: true,
-                      })
-                    }
+                      });
+                    }}
                     className="min-h-12 rounded-xl bg-amber-600 px-6 text-base font-bold text-white hover:bg-amber-700 disabled:bg-slate-300"
                   >
-                    Try a Fresh Problem →
+                    {choiceReveal
+                      ? (lexicon.revealCta ?? "Got It — New Story! →")
+                      : "Try a Fresh Problem →"}
                   </button>
                   {stepDownNodeId && (
                     <button
@@ -1850,6 +2037,7 @@ export default function PlayPage() {
                           bossMode: Boolean(nodeProgress?.boss_ready) && !bossDefeated,
                           bossShieldIndex: 1,
                           prevSeed: activeCard.card_seed,
+                          forceSwap: true,
                           resetShields: true,
                         })
                       }
