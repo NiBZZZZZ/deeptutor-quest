@@ -13,7 +13,7 @@ import type { ChildProfile } from "@/lib/types";
 
 const DEV_CHILD: ChildProfile = {
   id: "00000000-0000-0000-0000-000000000002",
-  display_name: "Elias",
+  display_name: "Explorer",
   avatar: "🦊",
   theme: "anime_guild",
   xp: 0,

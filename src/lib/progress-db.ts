@@ -60,7 +60,7 @@ export function mapRowToChildProfile(row: ChildProfileRow): ChildProfile {
   const age_band: AgeBand = row.age_band === "9-11" ? "9-11" : "7-8";
   return {
     id: row.id,
-    display_name: row.display_name || "Elias",
+    display_name: row.display_name || "Explorer",
     avatar: row.avatar || "🦊",
     theme,
     xp: typeof row.xp === "number" ? row.xp : 0,
