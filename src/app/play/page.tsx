@@ -877,6 +877,7 @@ export default function PlayPage() {
         choice_reveal?: boolean;
         swap_required?: boolean;
         why_clue?: string;
+        picked_answer?: string;
         rushed?: boolean;
       };
       if (ext.rushed) {
@@ -889,7 +890,7 @@ export default function PlayPage() {
         setCanonicalAnswer(data.canonical_answer);
         setWalkthroughSteps(data.walkthrough_steps ?? []);
         setChoiceReveal({
-          pickedAnswer: value,
+          pickedAnswer: ext.picked_answer ?? value,
           whyClue: ext.why_clue ?? data.reply,
           rushed: Boolean(ext.rushed),
         });
