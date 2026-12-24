@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import type { ErrorCode, SkillNode } from "@/lib/types";
+import { getAllSkillNodes } from "@/curriculum/registry";
+import type { ErrorCode } from "@/lib/types";
 
 const NODE_TITLE_MAP = new Map(
-  (skillGraphData as SkillNode[]).map((n) => [n.id, n.title]),
+  getAllSkillNodes().map((n) => [n.id, n.title]),
 );
 
 const ERROR_LABELS: Record<ErrorCode, string> = {

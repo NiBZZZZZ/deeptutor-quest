@@ -47,8 +47,8 @@ export const CORE_ELEMENTARY_PACK: CurriculumPack = {
   generators: CORE_GENERATORS,
   trackBCards: TRACK_B_CARDS,
   placementItems: [
-    { node_id: "math-bar-model", strand: "quant", grade_band: "g3-5", difficulty: 1 },
-    { node_id: "logic-sequence", strand: "reasoning", grade_band: "g3-5", difficulty: 1 },
+    { node_id: "math-add-sub-bar", strand: "quant", grade_band: "g3-5", difficulty: 1 },
+    { node_id: "logic-sequence-rule", strand: "reasoning", grade_band: "g3-5", difficulty: 1 },
     { node_id: "read-evidence-tap", strand: "literacy", grade_band: "g3-5", difficulty: 1 },
   ],
 };

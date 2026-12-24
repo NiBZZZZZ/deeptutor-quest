@@ -41,9 +41,11 @@ export async function checkSlidingWindowRateLimit(params: {
   const res = await pool.query<{ cnt: string }>(
     `SELECT COUNT(*)::text AS cnt
      FROM usage_ledger u
-     JOIN sessions s ON s.id = u.session_id
-     WHERE s.child_id = $1
+     LEFT JOIN sessions s ON s.id = u.session_id
+     WHERE (s.child_id = $1 OR u.session_id IS NULL)
        AND u.bucket = 'stt'
+       AND u.vendor = 'deepgram'
+       AND u.model_or_stt = 'nova-3'
        AND u.created_at >= now() - interval '60 seconds'`,
     [params.childId],
   );

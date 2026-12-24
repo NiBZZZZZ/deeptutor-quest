@@ -3,6 +3,9 @@ import { requireParent } from "@/admin/auth";
 import { getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ sessionId: string }> },
@@ -20,7 +23,21 @@ export async function GET(
       });
     }
 
+    if (!UUID_RE.test(sessionId)) {
+      return NextResponse.json({ error: "Invalid session_id" }, { status: 400 });
+    }
+
     const pool = getPool();
+    const privacyRes = await pool.query<{ transcript_sharing: string | null }>(
+      `SELECT u.transcript_sharing
+       FROM sessions s
+       JOIN users u ON u.id = s.child_id
+       WHERE s.id = $1
+       LIMIT 1`,
+      [sessionId],
+    );
+    const sharing = privacyRes.rows[0]?.transcript_sharing ?? "full";
+    const redactVerbatim = sharing === "summary_only" || sharing === "opt_in";
 
     const turns = await pool.query<{
       id: string;
@@ -52,17 +69,21 @@ export async function GET(
       card_seed: row.card_seed,
       role: row.role,
       input_mode: row.input_mode,
-      content: row.content,
+      content: redactVerbatim ? "[Hidden by learner privacy setting]" : row.content,
       intent: row.intent,
       error_code: row.error_code,
       created_at: row.created_at,
       prompt: row.response_cache?.prompt,
-      tutor_reply: row.response_cache?.reply,
+      tutor_reply: redactVerbatim ? undefined : row.response_cache?.reply,
       correct: row.response_cache?.correct,
       coach_source: row.response_cache?.coach_source,
     }));
 
-    return NextResponse.json({ session_id: sessionId, turns: mapped });
+    return NextResponse.json({
+      session_id: sessionId,
+      transcript_sharing: sharing,
+      turns: mapped,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";
     if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

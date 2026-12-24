@@ -152,15 +152,26 @@ export async function requirePairedChild(): Promise<{ childId: string; deviceId:
 
   const deviceId = res.rows[0].id;
   const activeChildId = cookieStore.get(CHILD_ACTIVE_COOKIE)?.value;
+  let resolvedChildId = res.rows[0].user_id;
   if (activeChildId && UUID_RE.test(activeChildId)) {
     const childCheck = await pool.query<{ id: string }>(
       `SELECT id FROM users WHERE id = $1 AND role = 'child' LIMIT 1`,
       [activeChildId],
     );
     if (childCheck.rowCount && childCheck.rowCount > 0) {
-      return { childId: activeChildId, deviceId };
+      resolvedChildId = activeChildId;
     }
   }
 
-  return { childId: res.rows[0].user_id, deviceId };
+  const unlockedToken = cookieStore.get(CHILD_UNLOCKED_COOKIE)?.value;
+  const validUnlock = Boolean(
+    unlockedToken &&
+      (unlockedToken === hashDeviceToken(`${deviceId}:${resolvedChildId}`) ||
+        unlockedToken === hashDeviceToken(deviceId)),
+  );
+  if (!validUnlock) {
+    throw new Error("UNAUTHORIZED");
+  }
+
+  return { childId: resolvedChildId, deviceId };
 }

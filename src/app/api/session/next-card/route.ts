@@ -112,10 +112,28 @@ export async function GET(req: NextRequest) {
 
     let gauntletNode: SkillNode | null = null;
     if (isGauntletMode) {
-      const candidates = NODES.filter(
+      let eligiblePool = NODES;
+      if (!isDevMemoryMode()) {
+        const pool = getPool();
+        const childProfile = await getChildProfile(pool, childId);
+        if (childProfile?.grade_band) {
+          const bandRanges: Record<GradeBand, [number, number]> = {
+            "g1-2": [1, 2],
+            "g3-5": [3, 5],
+            "g6-8": [6, 8],
+            "g9-12": [9, 12],
+          };
+          const [bMin, bMax] = bandRanges[childProfile.grade_band];
+          const filtered = NODES.filter(
+            (n) => (n.grade_min ?? 3) <= bMax + 1 && (n.grade_max ?? 5) >= bMin,
+          );
+          if (filtered.length >= 3) eligiblePool = filtered;
+        }
+      }
+      const candidates = eligiblePool.filter(
         (n) => !excludedDomains.has(n.domain_tag.toLowerCase()),
       );
-      const poolList = candidates.length > 0 ? candidates : NODES;
+      const poolList = candidates.length > 0 ? candidates : eligiblePool;
       gauntletNode = poolList[Math.floor(Math.random() * poolList.length)] ?? NODES[0];
     }
 
@@ -272,6 +290,7 @@ export async function GET(req: NextRequest) {
       correct_steelman_index: _hiddenSteelman,
       correct_weasel_index: _hiddenWeasel,
       why_clue: _hiddenWhyClue,
+      rubric_digest: _hiddenRubricDigest,
       statements,
       ...publicCardBase
     } = card;
@@ -279,6 +298,7 @@ export async function GET(req: NextRequest) {
     void _hiddenSteelman;
     void _hiddenWeasel;
     void _hiddenWhyClue;
+    void _hiddenRubricDigest;
     const publicCard = {
       ...publicCardBase,
       ...(statements ? { statements: statements.map(({ text }) => ({ text })) } : {}),

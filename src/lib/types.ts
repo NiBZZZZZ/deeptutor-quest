@@ -130,9 +130,18 @@ export const TrackBRubricResultSchema = z.object({
   has_claim: z.boolean(),
   reason_supports_claim: z.boolean(),
   cites_specific_detail: z.boolean(),
-  addresses_opposing_concern: z.boolean().optional(),
-  matches_audience: z.boolean().optional(),
-  names_source_flaw: z.boolean().optional(),
+  addresses_opposing_concern: z
+    .boolean()
+    .nullish()
+    .transform((v) => (v === null ? undefined : v)),
+  matches_audience: z
+    .boolean()
+    .nullish()
+    .transform((v) => (v === null ? undefined : v)),
+  names_source_flaw: z
+    .boolean()
+    .nullish()
+    .transform((v) => (v === null ? undefined : v)),
   coach_hint: z.string().max(600).nullable(),
 });
 export type TrackBRubricResult = z.infer<typeof TrackBRubricResultSchema>;

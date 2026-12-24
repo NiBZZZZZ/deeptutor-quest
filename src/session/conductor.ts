@@ -36,9 +36,8 @@ function isWithinBandOrReach(node: SkillNode, learnerBand?: GradeBand): boolean 
   const [bandMin, bandMax] = gradeBandRange(learnerBand);
   const gMin = node.grade_min ?? 1;
   const gMax = node.grade_max ?? 5;
-  // Active band window or unlocked reach node (starts at or just above bandMax).
-  if (gMax >= bandMin && gMin <= bandMax) return true;
-  if (gMin > bandMax) return true;
+  // Active band window or reach node within 1 grade band above bandMax.
+  if (gMax >= bandMin && gMin <= bandMax + 1) return true;
   return false;
 }
 

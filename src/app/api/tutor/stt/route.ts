@@ -7,10 +7,13 @@ import {
   reserveBucketBudget,
 } from "@/admin/caps";
 import { getAllSkillNodes } from "@/curriculum/registry";
+import { getPool } from "@/lib/db";
 import { transcribeWithDeepgram } from "@/lib/deepgram";
 import { isDevMemoryMode } from "@/lib/dev-store";
 
 const NODES = getAllSkillNodes();
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: NextRequest) {
   try {
@@ -57,7 +60,18 @@ export async function POST(req: NextRequest) {
     const form = await req.formData();
     const audio = form.get("audio");
     const nodeId = String(form.get("node_id") ?? "");
-    const sessionId = form.get("session_id") ? String(form.get("session_id")) : null;
+    const rawSessionId = form.get("session_id") ? String(form.get("session_id")) : null;
+    let sessionId: string | null = null;
+    if (rawSessionId && UUID_RE.test(rawSessionId)) {
+      const pool = getPool();
+      const ownsSession = await pool.query<{ id: string }>(
+        `SELECT id FROM sessions WHERE id = $1 AND child_id = $2 LIMIT 1`,
+        [rawSessionId, childId],
+      );
+      if (ownsSession.rowCount && ownsSession.rowCount > 0) {
+        sessionId = rawSessionId;
+      }
+    }
 
     if (!(audio instanceof File)) {
       return NextResponse.json({ error: "Missing audio clip" }, { status: 400 });
@@ -82,27 +96,18 @@ export async function POST(req: NextRequest) {
     const arrayBuffer = await audio.arrayBuffer();
     const audioBuffer = Buffer.from(arrayBuffer);
 
+    let transcription: { transcript: string; durationSeconds: number } | null = null;
     try {
-      const { transcript, durationSeconds } = await transcribeWithDeepgram({
+      transcription = await transcribeWithDeepgram({
         audioBuffer,
         mimeType: audio.type || "audio/webm",
         keyterms,
       });
-
-      const actualCents = Math.max(1, Math.ceil((durationSeconds / 60) * 1));
-      await commitBucketBudget({
-        bucket: "stt",
-        reservedCents: reservation.reservedCents,
-        actualCents,
-        vendor: "deepgram",
-        modelOrStt: "nova-3",
-        inputUnits: durationSeconds,
-        outputUnits: transcript.length,
-        sessionId,
-      });
-
-      return NextResponse.json({ transcript, duration_seconds: durationSeconds });
     } catch {
+      transcription = null;
+    }
+
+    if (!transcription) {
       await commitBucketBudget({
         bucket: "stt",
         reservedCents: reservation.reservedCents,
@@ -115,6 +120,21 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({ fallback: "browser_stt", transcript: "" });
     }
+
+    const { transcript, durationSeconds } = transcription;
+    const actualCents = Math.max(1, Math.ceil((durationSeconds / 60) * 1));
+    await commitBucketBudget({
+      bucket: "stt",
+      reservedCents: reservation.reservedCents,
+      actualCents,
+      vendor: "deepgram",
+      modelOrStt: "nova-3",
+      inputUnits: durationSeconds,
+      outputUnits: transcript.length,
+      sessionId,
+    });
+
+    return NextResponse.json({ transcript, duration_seconds: durationSeconds });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";
     if (msg === "UNAUTHORIZED") {

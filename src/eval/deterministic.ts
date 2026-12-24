@@ -21,7 +21,7 @@ export interface DeterministicVerdict {
 }
 
 function approxEq(a: number, b: number, tol: number): boolean {
-  return Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  return Math.abs(a - b) <= tol;
 }
 
 export function evaluateDeterministic(params: {
@@ -77,13 +77,22 @@ export function evaluateDeterministic(params: {
       }
       if (
         approxEq(actual, expected * 100, tol) ||
-        approxEq(actual * 100, expected, tol)
+        approxEq(actual * 100, expected, tol) ||
+        (detailed?.isPercent && approxEq(actual, expected, tol))
       ) {
         return {
           correct: false,
           error_code: "percent_decimal_shift",
           canonical_answer: canonical.value,
           static_hint: staticHints.percent_decimal_shift ?? staticHints.default,
+        };
+      }
+      if (detailed?.isPercent) {
+        return {
+          correct: false,
+          error_code: "arithmetic_slip",
+          canonical_answer: canonical.value,
+          static_hint: staticHints.arithmetic_slip ?? staticHints.default,
         };
       }
     }
@@ -94,6 +103,20 @@ export function evaluateDeterministic(params: {
         error_code: null,
         canonical_answer: canonical.value,
         static_hint: null,
+      };
+    }
+
+    if (
+      actual !== null &&
+      canonical.format_hint === "percent" &&
+      canonical.percent_mode !== "decimal_equiv" &&
+      approxEq(actual * 100, expected, tol)
+    ) {
+      return {
+        correct: false,
+        error_code: "percent_decimal_shift",
+        canonical_answer: canonical.value,
+        static_hint: staticHints.percent_decimal_shift ?? staticHints.default,
       };
     }
 
@@ -228,6 +251,18 @@ export function evaluateDeterministic(params: {
         static_hint: staticHints.syntax_malformed ?? staticHints.default,
       };
     }
+    if (
+      canonical.variable &&
+      parsed.variable &&
+      parsed.variable.toLowerCase() !== canonical.variable.toLowerCase()
+    ) {
+      return {
+        correct: false,
+        error_code: "syntax_malformed",
+        canonical_answer: canonical.value,
+        static_hint: staticHints.syntax_malformed ?? staticHints.default,
+      };
+    }
     const expLower = canonical.lower ?? null;
     const expUpper = canonical.upper ?? null;
     const lowerMatch =
@@ -309,6 +344,15 @@ export function evaluateDeterministic(params: {
         error_code: "logic_contradiction",
         canonical_answer: canonical.value,
         static_hint: staticHints.logic_contradiction ?? staticHints.default,
+      };
+    }
+
+    if (parsed.specialSet) {
+      return {
+        correct: false,
+        error_code: "arithmetic_slip",
+        canonical_answer: canonical.value,
+        static_hint: staticHints.arithmetic_slip ?? staticHints.default,
       };
     }
 

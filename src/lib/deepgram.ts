@@ -61,20 +61,28 @@ export async function transcribeWithDeepgram(params: {
   }
 
   const deepgram = createClient(apiKey);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), STT_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const { result, error } = await deepgram.listen.prerecorded.transcribeFile(
-      params.audioBuffer,
-      {
-        model: "nova-3",
-        smart_format: true,
-        mip_opt_out: true,
-        mimetype: params.mimeType || "audio/webm",
-        ...(params.keyterms.length > 0 ? { keyterm: params.keyterms } : {}),
-      },
-    );
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`Deepgram STT timed out after ${STT_TIMEOUT_MS}ms`));
+      }, STT_TIMEOUT_MS);
+    });
+
+    const { result, error } = await Promise.race([
+      deepgram.listen.prerecorded.transcribeFile(
+        params.audioBuffer,
+        {
+          model: "nova-3",
+          smart_format: true,
+          mip_opt_out: true,
+          mimetype: params.mimeType || "audio/webm",
+          ...(params.keyterms.length > 0 ? { keyterm: params.keyterms } : {}),
+        },
+      ),
+      timeoutPromise,
+    ]);
 
     if (error) {
       throw new Error(`Deepgram STT error: ${error.message}`);
@@ -86,6 +94,6 @@ export async function transcribeWithDeepgram(params: {
 
     return { transcript, durationSeconds };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }

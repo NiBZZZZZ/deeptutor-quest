@@ -19,7 +19,7 @@ export function VisualWalkthrough({
   const hasAnswer = Boolean(canonicalAnswer && canonicalAnswer.trim().length > 0);
   const [checkedStep, setCheckedStep] = useState<number | null>(null);
 
-  const resetKey = `${canonicalAnswer ?? ""}|${steps?.join("||") ?? ""}|${requireCheck}`;
+  const resetKey = `${canonicalAnswer ?? ""}|${steps?.join("||") ?? ""}`;
   useEffect(() => {
     setCheckedStep(null);
   }, [resetKey]);

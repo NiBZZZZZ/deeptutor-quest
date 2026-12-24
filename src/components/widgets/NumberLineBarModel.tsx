@@ -212,13 +212,14 @@ export function NumberLineBarModel({ widget }: { widget: NumberLinePayload }) {
             </div>
             {hopLog.length > 0 && (
               <p className="text-[11px] font-medium tabular-nums text-slate-500">
-                Recent hops: {widget.min}{" "}
+                {hopLog.length >= 8 ? "Last 8 hops: " : `Recent hops: ${widget.min} `}
                 {hopLog.map((d, i) => (
                   <span key={`${i}-${d}`} className="font-bold text-emerald-700">
                     +{d}{" "}
                   </span>
                 ))}
-                = <span className="font-extrabold text-slate-800">{frogPos}</span>
+                {hopLog.length >= 8 ? "→ " : "= "}
+                <span className="font-extrabold text-slate-800">{frogPos}</span>
               </p>
             )}
           </div>

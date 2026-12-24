@@ -335,7 +335,7 @@ export function ScaffoldedResponse({
             type="text"
             value={pitchA}
             onChange={(e) => updatePitches(e.target.value, pitchB)}
-            placeholder="Keep it simple and clear for this listener..."
+            placeholder="Focus on facts, fairness, or costs..."
             className="min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </label>
@@ -347,7 +347,7 @@ export function ScaffoldedResponse({
             type="text"
             value={pitchB}
             onChange={(e) => updatePitches(pitchA, e.target.value)}
-            placeholder="Focus on facts, fairness, or costs..."
+            placeholder="Keep it simple and clear for this listener..."
             className="min-h-11 w-full rounded-xl border border-slate-300 px-3 py-2 text-base"
           />
         </label>

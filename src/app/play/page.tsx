@@ -841,8 +841,11 @@ export default function PlayPage() {
               : {};
             const gXp = gData.xp_awarded ?? 0;
             if (gXp > 0) {
+              setSessionXpCount((x) => x + gXp);
               setActiveChild((prev) => (prev ? { ...prev, xp: prev.xp + gXp } : prev));
             }
+            setSolved(true);
+            setFeedback(null);
             setGauntletSummary({
               score: nextScore,
               domains: nextDomains,
@@ -1505,7 +1508,7 @@ export default function PlayPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">
                     {gauntletActive
-                      ? `Mystery Trial ${gauntletDomains.length + 1} of 3`
+                      ? `Mystery Trial ${Math.min(3, gauntletDomains.length + 1)} of 3`
                       : activeCard.node.title}
                   </p>
                   {activeMode === "teach_rookie" && (
@@ -1767,6 +1770,7 @@ export default function PlayPage() {
 
                 {!isTapOnlyWidget && (
                   <PushToTalkInput
+                    key={activeCard.card_seed}
                     nodeId={activeCard.node.id}
                     onSend={(text, mode) => {
                       setAnswer(text);

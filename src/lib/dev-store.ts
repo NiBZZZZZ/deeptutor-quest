@@ -1,10 +1,10 @@
 import { assertDevBypassSafe } from "@/admin/auth";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import type { ErrorCode, InputMode, SkillNode } from "@/lib/types";
+import { getAllSkillNodes } from "@/curriculum/registry";
+import type { ErrorCode, InputMode } from "@/lib/types";
 import { buildQuestMapView, type QuestMapNodeView } from "@/session/quest-map";
 import type { NodeProgressState } from "@/session/state-machine";
 
-const NODES = skillGraphData as SkillNode[];
+const NODES = getAllSkillNodes();
 
 export interface DevTurnRecord {
   id: string;

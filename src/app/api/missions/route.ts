@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePairedChild, requireParent } from "@/admin/auth";
-import skillGraphData from "@/curriculum/skill-graph.json";
+import { getAllSkillNodes } from "@/curriculum/registry";
 import { getPool } from "@/lib/db";
 import { isDevMemoryMode } from "@/lib/dev-store";
 import {
@@ -15,10 +15,9 @@ import {
   updateOfflineMissionStatus,
   type OfflineMissionRow,
 } from "@/lib/progress-db";
-import type { SkillNode } from "@/lib/types";
 
 const UUID_SCHEMA = z.string().uuid();
-const VALID_NODE_IDS = new Set((skillGraphData as SkillNode[]).map((n) => n.id));
+const VALID_NODE_IDS = new Set(getAllSkillNodes().map((n) => n.id));
 
 const MissionActionSchema = z.discriminatedUnion("action", [
   z.object({

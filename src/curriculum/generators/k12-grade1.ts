@@ -33,6 +33,7 @@ export function generateMakeTenBonds(
     vocab_hints: ["ten frame", "make ten", "count on", "missing part"],
     static_hints: {
       arithmetic_slip: `Start at ${filled} and count up one by one until you reach ${target}.`,
+      sign_error: `Subtract ${filled} from ${target} instead of adding them together.`,
       place_value: `Subtract ${filled} from ${target} instead of adding them together.`,
       default: `Count the empty spots needed to go from ${filled} up to ${target}.`,
     },
@@ -123,6 +124,12 @@ export function generateVisualPatterns(
     if (choiceSet.size < 4) choiceSet.add(sym);
   }
   const choices = Array.from(choiceSet);
+  for (let i = choices.length - 1; i > 0; i -= 1) {
+    const j = randInt(rng, 0, i);
+    const tmp = choices[i];
+    choices[i] = choices[j];
+    choices[j] = tmp;
+  }
 
   return {
     node_id: "logic-visual-patterns",

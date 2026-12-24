@@ -128,7 +128,10 @@ export function leaksCanonicalAnswer(
     return false;
   }
 
-  const exactPattern = new RegExp(`\\b${escapesRegExp(trimmed)}\\b`, "i");
+  const exactPattern = new RegExp(
+    `(?<![A-Za-z0-9])${escapesRegExp(trimmed)}(?![A-Za-z0-9])`,
+    "i",
+  );
   if (exactPattern.test(reply)) return true;
 
   // Catch spelled-out English numbers for multi-digit integers 10..999 (and negative equivalents).

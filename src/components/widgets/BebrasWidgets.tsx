@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { WidgetPayload } from "@/lib/types";
 
 type CubeNetPayload = Extract<WidgetPayload, { kind: "cube_net" }>;
@@ -287,9 +287,8 @@ export function BinaryBeaconWidget({
               const isRowOk = checkedRows[r] && rowSumMod2 === rowParity[r];
 
               return (
-                <>
+                <Fragment key={r}>
                   <div
-                    key={`rl-${r}`}
                     className="flex items-center justify-center text-xs font-extrabold text-slate-500"
                   >
                     {rowLetters[r]}
@@ -331,7 +330,7 @@ export function BinaryBeaconWidget({
                   >
                     {rowParity[r]}
                   </button>
-                </>
+                </Fragment>
               );
             })}
 

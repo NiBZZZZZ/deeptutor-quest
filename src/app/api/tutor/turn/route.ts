@@ -911,7 +911,10 @@ export async function POST(req: NextRequest) {
 
       const enrichedPayload = {
         ...payload,
-        hint_count: input.hint_count,
+        hint_count:
+          typeof payload.hint_count === "number"
+            ? payload.hint_count
+            : input.hint_count,
         counts_for_accuracy: !skipOutcome,
         ...(progressRes.bossShieldCleared
           ? {
@@ -1438,7 +1441,10 @@ export async function POST(req: NextRequest) {
 
     const enrichedPayload: Record<string, unknown> = {
       ...responsePayload,
-      hint_count: input.hint_count,
+      hint_count:
+        typeof responsePayload.hint_count === "number"
+          ? responsePayload.hint_count
+          : input.hint_count,
       counts_for_accuracy: !skipOutcome,
       ...(progressRes.bossShieldCleared
         ? {

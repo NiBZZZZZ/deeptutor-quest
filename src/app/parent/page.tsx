@@ -356,8 +356,9 @@ export default function ParentDashboardPage() {
         body: JSON.stringify({
           action: "solve_puzzle",
           puzzle_id: puzzleId,
-          guess,
-          reaction: puzzleReactions[puzzleId] || undefined,
+          solver_response: guess,
+          parent_reaction: puzzleReactions[puzzleId] || undefined,
+          as_parent: true,
         }),
       });
       const data = (await res.json()) as { correct?: boolean; error?: string };
@@ -757,23 +758,36 @@ export default function ParentDashboardPage() {
           )}
 
           {/* Tricks Tamed compact badge strip */}
-          {summary?.trophies_tamed && summary.trophies_tamed.length > 0 && (
-            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
-              <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
-                🏆 Tricks Tamed ({summary.trophies_tamed.length})
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {summary.trophies_tamed.map((t) => (
-                  <span
-                    key={t.code}
-                    className="rounded-full border border-emerald-300 bg-white px-3 py-1 text-xs font-bold text-emerald-900"
-                  >
-                    🏅 {t.label}
-                  </span>
-                ))}
-              </div>
-            </section>
-          )}
+          {(() => {
+            const rawTrophies = summary?.trophies_tamed as
+              | Array<{ code: string; label: string }>
+              | { count: number; items: Array<{ error_code: string; title: string }> }
+              | undefined;
+            const list = Array.isArray(rawTrophies)
+              ? rawTrophies
+              : (rawTrophies?.items ?? []).map((t) => ({
+                  code: t.error_code,
+                  label: t.title,
+                }));
+            if (list.length === 0) return null;
+            return (
+              <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+                  🏆 Tricks Tamed ({list.length})
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {list.map((t) => (
+                    <span
+                      key={t.code}
+                      className="rounded-full border border-emerald-300 bg-white px-3 py-1 text-xs font-bold text-emerald-900"
+                    >
+                      🏅 {t.label}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Stump-the-Parent interactive card (hidden for G9–12) */}
           {activeProfile?.grade_band !== "g9-12" &&
@@ -795,7 +809,14 @@ export default function ParentDashboardPage() {
               )}
               <div className="space-y-3">
                 {summary.parent_puzzles.map((p) => {
-                  const options = p.payload?.options ?? [];
+                  const payloadObj = p.payload as {
+                    question?: string;
+                    prompt?: string;
+                    claim_text?: string;
+                    options?: string[];
+                  } | null;
+                  const puzzleRow = p as typeof p & { puzzle_type?: string };
+                  const options = payloadObj?.options ?? [];
                   const reaction = puzzleReactions[p.id] ?? "";
                   return (
                     <div
@@ -803,19 +824,25 @@ export default function ParentDashboardPage() {
                       className="space-y-2.5 rounded-xl border border-amber-200 bg-white p-4"
                     >
                       <p className="text-sm font-bold text-slate-900">
-                        {p.payload?.question ?? `Puzzle (${p.template})`}
+                        {payloadObj?.question ??
+                          payloadObj?.prompt ??
+                          payloadObj?.claim_text ??
+                          `Puzzle (${puzzleRow.puzzle_type ?? p.template ?? "custom"})`}
                       </p>
                       {options.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
-                          {options.map((opt) => (
+                          {options.map((opt, idx) => (
                             <button
-                              key={opt}
+                              key={`${idx}-${opt}`}
                               type="button"
                               onClick={() =>
-                                setPuzzleGuesses((prev) => ({ ...prev, [p.id]: opt }))
+                                setPuzzleGuesses((prev) => ({
+                                  ...prev,
+                                  [p.id]: String(idx),
+                                }))
                               }
                               className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${
-                                puzzleGuesses[p.id] === opt
+                                puzzleGuesses[p.id] === String(idx)
                                   ? "border-indigo-600 bg-indigo-600 text-white"
                                   : "border-slate-300 bg-slate-50 text-slate-800"
                               }`}

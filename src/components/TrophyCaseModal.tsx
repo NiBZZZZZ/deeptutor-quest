@@ -32,11 +32,48 @@ export function TrophyCaseModal({
     setLoading(true);
     fetch("/api/trophies")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { trophies?: TrophyItem[] } | null) => {
-        if (!cancelled && data?.trophies) {
-          setTrophies(data.trophies);
-        }
-      })
+      .then(
+        (
+          data: {
+            trophies?: TrophyItem[];
+            tamed?: Array<{
+              error_code: string;
+              title: string;
+              clean_solves_since_last: number;
+              status: string;
+            }>;
+            in_training?: Array<{
+              error_code: string;
+              title: string;
+              clean_solves_since_last: number;
+              status: string;
+            }>;
+          } | null,
+        ) => {
+          if (cancelled || !data) return;
+          if (Array.isArray(data.trophies)) {
+            setTrophies(data.trophies);
+            return;
+          }
+          const combined: TrophyItem[] = [
+            ...(data.tamed ?? []).map((t) => ({
+              code: t.error_code,
+              label: t.title,
+              clean_solves: t.clean_solves_since_last,
+              target: 3,
+              tamed: true,
+            })),
+            ...(data.in_training ?? []).map((t) => ({
+              code: t.error_code,
+              label: t.title,
+              clean_solves: t.clean_solves_since_last,
+              target: 3,
+              tamed: false,
+            })),
+          ];
+          setTrophies(combined);
+        },
+      )
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoading(false);

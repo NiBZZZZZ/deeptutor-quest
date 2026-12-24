@@ -106,36 +106,17 @@ export async function POST(req: NextRequest) {
       reservedCents = reservation.reservedCents;
     }
 
+    let ttsResult: { audioBuffer: Uint8Array; contentType: string } | null = null;
     try {
-      const { audioBuffer, contentType } = await synthesizeWithDeepgram({
+      ttsResult = await synthesizeWithDeepgram({
         text,
         model,
       });
-
-      setInCache(cacheKey, { audio: audioBuffer, contentType });
-
-      if (!devMode) {
-        await commitBucketBudget({
-          bucket: "stt",
-          reservedCents,
-          actualCents: estCents,
-          vendor: "deepgram",
-          modelOrStt: model,
-          inputUnits: text.length,
-          outputUnits: audioBuffer.byteLength,
-          sessionId: null,
-        });
-      }
-
-      return new NextResponse(Buffer.from(audioBuffer), {
-        status: 200,
-        headers: {
-          "Content-Type": contentType,
-          "Cache-Control": "private, max-age=3600",
-          "X-TTS-Cache": "MISS",
-        },
-      });
     } catch {
+      ttsResult = null;
+    }
+
+    if (!ttsResult) {
       if (!devMode) {
         await commitBucketBudget({
           bucket: "stt",
@@ -150,6 +131,31 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({ fallback: "browser_tts" });
     }
+
+    const { audioBuffer, contentType } = ttsResult;
+    setInCache(cacheKey, { audio: audioBuffer, contentType });
+
+    if (!devMode) {
+      await commitBucketBudget({
+        bucket: "stt",
+        reservedCents,
+        actualCents: estCents,
+        vendor: "deepgram",
+        modelOrStt: model,
+        inputUnits: text.length,
+        outputUnits: audioBuffer.byteLength,
+        sessionId: null,
+      });
+    }
+
+    return new NextResponse(Buffer.from(audioBuffer), {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": "private, max-age=3600",
+        "X-TTS-Cache": "MISS",
+      },
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";
     if (msg === "UNAUTHORIZED") {

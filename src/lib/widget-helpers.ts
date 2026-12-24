@@ -100,7 +100,8 @@ export function widgetHasDedicatedInput(widget: WidgetPayload | undefined): bool
         (widget.variant === "deal_compare" ||
           widget.variant === "growth_race" ||
           widget.variant === "sneaky_chart" ||
-          widget.variant === "feed_sim")) ||
+          widget.variant === "feed_sim") &&
+        widgetHasChoices(widget)) ||
       ((wKind === "pipeline_flow" ||
         wKind === "task_dag" ||
         wKind === "ten_frame" ||

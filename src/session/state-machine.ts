@@ -129,6 +129,22 @@ export function applyCardOutcome(params: {
         ? current.bossDueAt ?? computeBossDueAt(now)
         : current.bossDueAt;
 
+    if (current.status === "mastered") {
+      return {
+        nextState: {
+          status: "mastered",
+          streak: nextStreak,
+          consecutiveFailures: 0,
+          bossDueAt: current.bossDueAt,
+          gapFlag: false,
+          stabilityDays: current.stabilityDays ?? 1,
+          nextReviewAt: current.nextReviewAt ?? null,
+        },
+        stepDownNodeId: null,
+        flaggedPrerequisiteGap: false,
+      };
+    }
+
     return {
       nextState: {
         status: nextStreak >= 1 ? "practicing" : current.status,
