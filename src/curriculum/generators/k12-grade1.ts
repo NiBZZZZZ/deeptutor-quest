@@ -2,22 +2,33 @@ import type { GeneratorOutput } from "@/lib/types";
 import type { TrackAGeneratorFn } from "../pack-types";
 import { createRng, randInt } from "./prng";
 
+const BOND_SKINS = [
+  { item: "counters", place: "in the frame" },
+  { item: "stickers", place: "on the sheet" },
+  { item: "apples", place: "in the basket" },
+  { item: "marbles", place: "in the jar" },
+  { item: "blocks", place: "in the tray" },
+  { item: "stars", place: "on the chart" },
+  { item: "buttons", place: "in the box" },
+  { item: "shells", place: "in the bucket" },
+] as const;
+
 export function generateMakeTenBonds(
   cardSeed: string,
   tier: 1 | 2 | 3 = 1,
 ): GeneratorOutput {
   const rng = createRng(cardSeed);
-  const target = tier === 1 ? 10 : tier === 2 ? (rng() < 0.5 ? 10 : 20) : 20;
-  const filled =
-    target === 10
-      ? randInt(rng, 2, 8)
-      : randInt(rng, 6, 17);
+  const target = tier === 1 ? randInt(rng, 5, 10) : randInt(rng, 10, 20);
+  const minFilled = Math.max(1, Math.floor(target * 0.2));
+  const maxFilled = Math.max(minFilled, target - Math.max(1, Math.floor(target * 0.2)));
+  const filled = randInt(rng, minFilled, maxFilled);
   const missing = target - filled;
+  const skin = BOND_SKINS[randInt(rng, 0, BOND_SKINS.length - 1)];
 
   return {
     node_id: "math-make-ten-bonds",
     card_seed: cardSeed,
-    prompt: `There are ${filled} counters in the frame. How many more do you need to make ${target}?`,
+    prompt: `There are ${filled} ${skin.item} ${skin.place}. How many more do you need to make ${target}?`,
     widget: {
       kind: "ten_frame",
       mode: "bonds",
@@ -38,8 +49,8 @@ export function generateMakeTenBonds(
       default: `Count the empty spots needed to go from ${filled} up to ${target}.`,
     },
     walkthrough_steps: [
-      `Start with the ${filled} filled counters.`,
-      `Count up from ${filled} to ${target}: you add ${missing} more counters.`,
+      `Start with the ${filled} ${skin.item}.`,
+      `Count up from ${filled} to ${target}: you add ${missing} more ${skin.item}.`,
       `Check: ${filled} + ${missing} = ${target}.`,
     ],
   };
@@ -91,10 +102,20 @@ const PATTERN_SETS: Array<{
 }> = [
   { name: "AB", core: ["⭐", "🌙"], distractors: ["☀️", "❤️"] },
   { name: "AB", core: ["🍎", "🍌"], distractors: ["🍇", "🍊"] },
+  { name: "AB", core: ["🚗", "🚌"], distractors: ["🚲", "🚂"] },
+  { name: "AB", core: ["🌸", "🍃"], distractors: ["🌻", "🍄"] },
   { name: "AAB", core: ["🔵", "🔵", "🟡"], distractors: ["🟢", "🔴"] },
   { name: "AAB", core: ["🐸", "🐸", "🦋"], distractors: ["🐝", "🐞"] },
+  { name: "AAB", core: ["🥁", "🥁", "🎸"], distractors: ["🎹", "🎺"] },
+  { name: "ABB", core: ["🍓", "🥝", "🥝"], distractors: ["🍒", "🍉"] },
+  { name: "ABB", core: ["🚀", "🪐", "🪐"], distractors: ["☄️", "🌍"] },
   { name: "ABC", core: ["▲", "●", "■"], distractors: ["◆", "★"] },
   { name: "ABC", core: ["🐶", "🐱", "🐰"], distractors: ["🐻", "🦊"] },
+  { name: "ABC", core: ["⚽", "🏀", "🎾"], distractors: ["🏈", "⚾"] },
+  { name: "AABB", core: ["❤️", "❤️", "💙", "💙"], distractors: ["💚", "💛"] },
+  { name: "AABB", core: ["🦆", "🦆", "🐧", "🐧"], distractors: ["🦉", "🐦"] },
+  { name: "ABAC", core: ["🍕", "🥗", "🍕", "🍪"], distractors: ["🍎", "🥪"] },
+  { name: "ABAC", core: ["🎈", "🎁", "🎈", "🎉"], distractors: ["🎂", "🎀"] },
 ];
 
 export function generateVisualPatterns(
@@ -106,10 +127,13 @@ export function generateVisualPatterns(
     tier === 1
       ? PATTERN_SETS.filter((p) => p.name === "AB")
       : tier === 2
-        ? PATTERN_SETS.filter((p) => p.name === "AB" || p.name === "AAB")
+        ? PATTERN_SETS.filter((p) => p.name === "AB" || p.name === "AAB" || p.name === "ABB")
         : PATTERN_SETS;
   const chosen = pool[randInt(rng, 0, pool.length - 1)];
-  const repeatLen = chosen.core.length * 2 + randInt(rng, 0, chosen.core.length - 1);
+  const maxRepeats = chosen.core.length <= 2 ? 3 : 2;
+  const repeatLen =
+    chosen.core.length * randInt(rng, 2, maxRepeats) +
+    randInt(rng, 0, chosen.core.length - 1);
   const patternItems: string[] = [];
   for (let i = 0; i < repeatLen; i += 1) {
     patternItems.push(chosen.core[i % chosen.core.length]);

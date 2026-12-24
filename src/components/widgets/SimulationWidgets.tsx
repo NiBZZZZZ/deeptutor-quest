@@ -20,10 +20,14 @@ export function LogicCircuitWidget({
   widget,
   selectedAnswer,
   onSelectAnswer,
+  revealState,
+  disabled = false,
 }: {
   widget: LogicCircuitPayload;
   selectedAnswer?: string;
   onSelectAnswer: (val: string) => void;
+  revealState?: { picked: string; correct: string };
+  disabled?: boolean;
 }) {
   const [inputVals, setInputVals] = useState<Record<string, Bit>>(() => {
     const init: Record<string, Bit> = {};
@@ -37,7 +41,8 @@ export function LogicCircuitWidget({
       : null,
   );
 
-  // Evaluate wires live
+  // Only reveal live output after submission so kids cannot flip switches until green
+  const showOutput = Boolean(revealState);
   const wires: Record<string, Bit> = { ...inputVals };
   let allResolved = true;
   for (const g of widget.gates) {
@@ -52,9 +57,10 @@ export function LogicCircuitWidget({
   }
   const lastGate = widget.gates[widget.gates.length - 1];
   const outputBit: Bit = allResolved && lastGate ? (wires[lastGate.id] ?? 0) : 0;
-  const hitTarget = allResolved && outputBit === widget.target_output;
+  const hitTarget = showOutput && allResolved && outputBit === widget.target_output;
 
   const toggleInput = (id: string) => {
+    if (disabled) return;
     const next = { ...inputVals, [id]: inputVals[id] === 1 ? (0 as Bit) : (1 as Bit) };
     setInputVals(next);
     if (widget.mode === "toggle_inputs") {
@@ -63,6 +69,7 @@ export function LogicCircuitWidget({
   };
 
   const selectGate = (op: GateOp) => {
+    if (disabled) return;
     setPickedGate(op);
     onSelectAnswer(op);
   };
@@ -81,7 +88,7 @@ export function LogicCircuitWidget({
           }`}
         >
           Target: {widget.target_output === 1 ? "ON (1)" : "OFF (0)"} • Output:{" "}
-          {allResolved ? (outputBit === 1 ? "ON (1)" : "OFF (0)") : "?"}
+          {showOutput && allResolved ? (outputBit === 1 ? "ON (1)" : "OFF (0)") : "?"}
         </span>
       </div>
 

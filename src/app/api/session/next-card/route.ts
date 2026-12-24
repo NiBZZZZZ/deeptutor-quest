@@ -1,5 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { requirePairedChild } from "@/admin/auth";
+import { maybeReplenishTrackBCards } from "@/curriculum/ai-card-gen";
+import {
+  loadPublicGeneratedTrackBCards,
+  resolveTrackBCard,
+} from "@/curriculum/card-resolver";
+import { fingerprintTrackACard } from "@/curriculum/fingerprint";
 import {
   getAllSkillNodes,
   getAllTrackBCards,
@@ -7,15 +13,16 @@ import {
   getTrackBCardFromRegistry,
 } from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { classifyCardAntiGuessPolicy } from "@/eval/anti-guess";
 import { getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
 import { getChildProfile, loadChildProgressMap } from "@/lib/progress-db";
 import { sanitizePublicWidget } from "@/lib/widget-helpers";
-import type { ArcPhase, ErrorCode, GradeBand, SkillNode } from "@/lib/types";
+import type { ArcPhase, ErrorCode, GradeBand, SkillNode, TrackBCard } from "@/lib/types";
 import { pickNextRecommendedNode } from "@/session/conductor";
 import { computeArcPhase } from "@/session/state-machine";
 
-export async function GET(req: NextRequest) {
+async function handleNextCard(req: NextRequest) {
   try {
     const NODES = getAllSkillNodes();
     const NODE_IDS = new Set(NODES.map((n) => n.id));
@@ -24,6 +31,15 @@ export async function GET(req: NextRequest) {
     const requestedCardSeed =
       req.nextUrl.searchParams.get("card_seed")?.trim() || undefined;
     const prevSeed = req.nextUrl.searchParams.get("prev_seed") ?? undefined;
+    const excludeSeedsParam = req.nextUrl.searchParams.get("exclude_seeds") ?? "";
+    const clientExcludedSeeds = new Set(
+      excludeSeedsParam
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 40),
+    );
+    const forceSwap = req.nextUrl.searchParams.get("force_swap") === "true";
     const tierParam = req.nextUrl.searchParams.get("tier");
     const modeParam = req.nextUrl.searchParams.get("mode");
     const excludeDomainsParam = req.nextUrl.searchParams.get("exclude_domains");
@@ -268,7 +284,102 @@ export async function GET(req: NextRequest) {
       if (!gen) {
         return NextResponse.json({ error: "Generator not found" }, { status: 404 });
       }
-      const generated = gen(seed, tier);
+
+      // Check server-pinned active card on normal non-gauntlet, non-boss, non-explicit loads
+      let pinnedSeed: string | undefined;
+      if (
+        !isDevMemoryMode() &&
+        !requestedCardSeed &&
+        !forceSwap &&
+        !isGauntletMode &&
+        !bossShield
+      ) {
+        const pool = getPool();
+        const pinRes = await pool.query<{ card_seed: string; tier: number }>(
+          `SELECT card_seed, tier FROM active_cards
+           WHERE child_id = $1 AND node_id = $2
+           LIMIT 1`,
+          [childId, node.id],
+        );
+        const pin = pinRes.rows[0];
+        if (pin && pin.card_seed.startsWith(`${node.id}:`)) {
+          pinnedSeed = pin.card_seed;
+          if (!tierParam) {
+            tier = (pin.tier === 2 || pin.tier === 3 ? pin.tier : 1) as 1 | 2 | 3;
+          }
+        }
+      }
+
+      let generated = gen(pinnedSeed ?? seed, tier);
+
+      // Zero-repeat fingerprinting loop for new cards
+      if (!pinnedSeed && !requestedCardSeed && !isDevMemoryMode()) {
+        const pool = getPool();
+        const seenRes = await pool.query<{ fp: string }>(
+          `SELECT COALESCE(t.scenario_fingerprint, t.card_seed) AS fp
+           FROM transcript_turns t
+           JOIN sessions s ON s.id = t.session_id
+           WHERE s.child_id = $1 AND t.node_id = $2
+           ORDER BY t.created_at DESC
+           LIMIT 200`,
+          [childId, node.id],
+        );
+        const orderedSeen = seenRes.rows.map((r) => r.fp);
+        const seenSet = new Set<string>([...orderedSeen, ...clientExcludedSeeds]);
+        if (prevSeed) seenSet.add(prevSeed);
+
+        let bestCandidate = generated;
+        let bestRank = -1;
+        const baseTs = Date.now();
+        for (let attempt = 0; attempt < 25; attempt += 1) {
+          const candSeed = `${node.id}:t${tier}:${baseTs}:a${attempt}`;
+          const cand = gen(candSeed, tier);
+          const fp = fingerprintTrackACard(cand);
+          if (!seenSet.has(fp)) {
+            bestCandidate = cand;
+            break;
+          }
+          const rank = orderedSeen.indexOf(fp);
+          if (rank > bestRank) {
+            bestRank = rank;
+            bestCandidate = cand;
+          }
+        }
+        generated = bestCandidate;
+      }
+
+      if (!isDevMemoryMode() && !isGauntletMode && !bossShield) {
+        const pool = getPool();
+        await Promise.all([
+          pool.query(
+            `INSERT INTO active_cards (child_id, node_id, card_seed, tier, card_mode, issued_at)
+             VALUES ($1, $2, $3, $4, $5, now())
+             ON CONFLICT (child_id, node_id) DO UPDATE
+               SET card_seed = EXCLUDED.card_seed,
+                   tier = EXCLUDED.tier,
+                   card_mode = EXCLUDED.card_mode,
+                   issued_at = CASE
+                     WHEN active_cards.card_seed = EXCLUDED.card_seed THEN active_cards.issued_at
+                     ELSE now()
+                   END`,
+            [childId, node.id, generated.card_seed, tier, recommended?.mode ?? null],
+          ),
+          pool.query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, issued_at)
+             VALUES ($1, $2, $3, 'active', now())
+             ON CONFLICT (child_id, card_seed) DO NOTHING`,
+            [childId, generated.card_seed, node.id],
+          ),
+        ]).catch(() => {});
+      }
+
+      const policy = classifyCardAntiGuessPolicy({
+        track: "A",
+        widget: generated.widget,
+        isGauntlet: isGauntletMode,
+        isBossAttempt: Boolean(bossShield),
+      });
+
       return NextResponse.json({
         track: "A",
         ...(recommended?.mode === "recharge" ? { card_mode: "recharge" } : {}),
@@ -277,14 +388,148 @@ export async function GET(req: NextRequest) {
         prompt: generated.prompt,
         widget: sanitizePublicWidget(generated.widget),
         vocab_hints: generated.vocab_hints,
+        is_fresh_ai: false,
+        anti_guess_policy: policy.policy,
+        streak_target: policy.streakTarget,
+        min_think_ms: policy.minThinkMs,
         ...metaFields,
       });
     }
 
-    const card = getTrackBCardFromRegistry(node.id, seed, prevSeed);
+    // Track B: load static + Postgres generated public cards, exclude seen history
+    let extraCards: TrackBCard[] = [];
+    let orderedSeenB: string[] = [];
+    const seenSeedsB = new Set<string>(clientExcludedSeeds);
+    if (prevSeed) seenSeedsB.add(prevSeed);
+    let learnerBandB: GradeBand = "g3-5";
+    let pinnedSeedB: string | undefined;
+
+    if (!isDevMemoryMode()) {
+      const pool = getPool();
+      const [profileB, seenResB, pinResB] = await Promise.all([
+        getChildProfile(pool, childId),
+        pool.query<{ card_seed: string }>(
+          `SELECT t.card_seed
+           FROM transcript_turns t
+           JOIN sessions s ON s.id = t.session_id
+           WHERE s.child_id = $1 AND t.node_id = $2
+           ORDER BY t.created_at DESC
+           LIMIT 200`,
+          [childId, node.id],
+        ),
+        !requestedCardSeed && !forceSwap && !isGauntletMode && !bossShield
+          ? pool.query<{ card_seed: string }>(
+              `SELECT card_seed FROM active_cards
+               WHERE child_id = $1 AND node_id = $2
+               LIMIT 1`,
+              [childId, node.id],
+            )
+          : Promise.resolve({ rows: [] as Array<{ card_seed: string }> }),
+      ]);
+      if (profileB?.grade_band) learnerBandB = profileB.grade_band;
+      orderedSeenB = seenResB.rows.map((r) => r.card_seed);
+      for (const s of orderedSeenB) seenSeedsB.add(s);
+      pinnedSeedB = pinResB.rows[0]?.card_seed;
+
+      extraCards = await loadPublicGeneratedTrackBCards(pool, node.id, learnerBandB);
+    }
+
+    let card: TrackBCard | undefined;
+    if (requestedCardSeed?.startsWith("gen:")) {
+      const resolved = await resolveTrackBCard(
+        isDevMemoryMode() ? null : getPool(),
+        node.id,
+        requestedCardSeed,
+      );
+      if (resolved.status !== "ok") {
+        return NextResponse.json(
+          { error: resolved.status === "expired" ? "Card expired" : "Card not found" },
+          { status: resolved.status === "expired" ? 410 : 404 },
+        );
+      }
+      card = resolved.card;
+    } else {
+      const staticForNode = getAllTrackBCards().filter((c) => c.node_id === node.id);
+      const combinedForNode = [...staticForNode, ...extraCards];
+      const unseenCount = combinedForNode.filter(
+        (c) => !seenSeedsB.has(c.card_seed),
+      ).length;
+
+      // Background pre-buffer when running low on unseen cards
+      if (!isDevMemoryMode() && unseenCount <= 2) {
+        const pool = getPool();
+        if (unseenCount === 0 && !pinnedSeedB) {
+          const genRes = await maybeReplenishTrackBCards({
+            pool,
+            node,
+            gradeBand: learnerBandB,
+            childId,
+            count: 2,
+            timeoutMs: 4_500,
+          });
+          if (genRes.inserted.length > 0) {
+            extraCards = [...extraCards, ...genRes.inserted];
+          }
+        } else {
+          after(async () => {
+            await maybeReplenishTrackBCards({
+              pool,
+              node,
+              gradeBand: learnerBandB,
+              childId,
+              count: 4,
+            });
+          });
+        }
+      }
+
+      card = getTrackBCardFromRegistry(
+        node.id,
+        pinnedSeedB ?? seed,
+        prevSeed,
+        {
+          excludeSeeds: seenSeedsB,
+          orderedSeen: orderedSeenB,
+          extraCards,
+        },
+      );
+    }
+
     if (!card) {
       return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
     }
+
+    if (!isDevMemoryMode() && !isGauntletMode && !bossShield) {
+      const pool = getPool();
+      await Promise.all([
+        pool.query(
+          `INSERT INTO active_cards (child_id, node_id, card_seed, tier, card_mode, issued_at)
+           VALUES ($1, $2, $3, $4, $5, now())
+           ON CONFLICT (child_id, node_id) DO UPDATE
+             SET card_seed = EXCLUDED.card_seed,
+                 tier = EXCLUDED.tier,
+                 card_mode = EXCLUDED.card_mode,
+                 issued_at = CASE
+                   WHEN active_cards.card_seed = EXCLUDED.card_seed THEN active_cards.issued_at
+                   ELSE now()
+                 END`,
+          [childId, node.id, card.card_seed, tier, card.card_mode ?? null],
+        ),
+        pool.query(
+          `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, issued_at)
+           VALUES ($1, $2, $3, 'active', now())
+           ON CONFLICT (child_id, card_seed) DO NOTHING`,
+          [childId, card.card_seed, node.id],
+        ),
+        card.card_seed.startsWith("gen:")
+          ? pool.query(
+              `UPDATE generated_cards SET times_served = times_served + 1 WHERE card_seed = $1`,
+              [card.card_seed],
+            )
+          : Promise.resolve(),
+      ]).catch(() => {});
+    }
+
     const {
       correct_sentence_index: _hiddenSentence,
       correct_steelman_index: _hiddenSteelman,
@@ -303,6 +548,13 @@ export async function GET(req: NextRequest) {
       ...publicCardBase,
       ...(statements ? { statements: statements.map(({ text }) => ({ text })) } : {}),
     };
+    const policyB = classifyCardAntiGuessPolicy({
+      track: "B",
+      cardMode: card.card_mode,
+      rung: card.rung,
+      isGauntlet: isGauntletMode,
+      isBossAttempt: Boolean(bossShield),
+    });
     return NextResponse.json({
       track: "B",
       ...(recommended?.mode === "recharge"
@@ -313,6 +565,10 @@ export async function GET(req: NextRequest) {
       node,
       card_seed: card.card_seed,
       card: publicCard,
+      is_fresh_ai: card.card_seed.startsWith("gen:"),
+      anti_guess_policy: policyB.policy,
+      streak_target: policyB.streakTarget,
+      min_think_ms: policyB.minThinkMs,
       ...metaFields,
     });
   } catch (err) {
@@ -322,4 +578,12 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
+}
+
+export async function GET(req: NextRequest) {
+  return handleNextCard(req);
+}
+
+export async function POST(req: NextRequest) {
+  return handleNextCard(req);
 }

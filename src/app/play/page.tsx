@@ -792,6 +792,15 @@ export default function PlayPage() {
         return;
       }
 
+      if ((data as { choice_reveal?: boolean; swap_required?: boolean }).choice_reveal || (data as { swap_required?: boolean }).swap_required) {
+        setWalkthrough(true);
+        setCanonicalAnswer(data.canonical_answer);
+        setWalkthroughSteps(data.walkthrough_steps ?? []);
+        setFeedback((data as { why_clue?: string }).why_clue ?? data.reply ?? "Let's check the clue together.");
+        setHintCount(1);
+        return;
+      }
+
       if (data.correct) {
         setRushNudge(null);
         lastWrongAtRef.current = 0;
@@ -1554,7 +1563,7 @@ export default function PlayPage() {
                     🤖 Teach Bot
                   </button>
                 )}
-                {!isBossAttempt && !gauntletActive && (
+                {!isBossAttempt && !gauntletActive && (solved || walkthrough) && (
                   <button
                     type="button"
                     onClick={() =>
@@ -1772,6 +1781,7 @@ export default function PlayPage() {
                   <PushToTalkInput
                     key={activeCard.card_seed}
                     nodeId={activeCard.node.id}
+                    sessionId={sessionId}
                     onSend={(text, mode) => {
                       setAnswer(text);
                       void submitAnswer(text, mode);

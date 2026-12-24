@@ -265,7 +265,8 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
       },
     ];
     const bot = bots[randInt(rng, 0, bots.length - 1)];
-    const prompt = "Play up to 5 rounds against the mystery bot, then figure out which bot it is!";
+    const rounds = randInt(rng, 4, 8);
+    const prompt = `Play up to ${rounds} rounds against the mystery bot, then figure out which bot it is!`;
     return {
       node_id: "dm-trust-arena",
       card_seed: seed,
@@ -274,16 +275,16 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
       widget: {
         kind: "trust_arena",
         mode: "deduce_bot",
-        rounds: 5,
+        rounds,
         payoffs,
         bot_rules: bot.bot_rules,
         hide_bot_type: true,
         choices: ["Copycat", "Always Cheat", "Always Share", "Grudger"],
         prompt,
       },
-      vocab_hints: ["logic", "signal", "gate", "switch"],
+      vocab_hints: ["strategy", "trust", "payoff", "pattern"],
       static_hints: {
-        default: "Check one step at a time and trace the clue carefully.",
+        default: "Check one step at a time and trace how the bot responds after you share or cheat.",
       },
       walkthrough_steps: [
         "Try sharing first, then cheating once, then sharing again to test how the bot reacts.",
@@ -304,12 +305,28 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
         explain: "Against Always Cheat, sharing only gives them +3 and you -1. Keeping ties at 0 every round.",
       },
       {
+        bot: "Always Cheat",
+        roundLabel: "10 rounds",
+        rounds: 10,
+        answer: "Always Keep",
+        choices: ["Always Share", "Always Keep", "Copycat"],
+        explain: "Even over 10 rounds, Always Cheat never shares, so Always Keep avoids losing -1 per round.",
+      },
+      {
         bot: "Copycat",
         roundLabel: "6 rounds",
         rounds: 6,
         answer: "Always Share",
         choices: ["Always Share", "Always Keep", "Cheat then Share"],
         explain: "Over 6 rounds, sharing every time earns +2 per round (+12 total). Cheating triggers retaliation.",
+      },
+      {
+        bot: "Copycat",
+        roundLabel: "8 rounds",
+        rounds: 8,
+        answer: "Always Share",
+        choices: ["Always Share", "Always Keep", "Cheat then Share"],
+        explain: "Over 8 rounds, cooperating with Copycat yields +16 total without retaliation.",
       },
       {
         bot: "Always Share",
@@ -336,9 +353,9 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
         choices: s.choices,
         prompt,
       },
-      vocab_hints: ["logic", "signal", "gate", "switch"],
+      vocab_hints: ["strategy", "counterplay", "payoff", "trust"],
       static_hints: {
-        default: "Check one step at a time and trace the clue carefully.",
+        default: "Compare the total payoff across all rounds for each strategy.",
       },
       walkthrough_steps: [
         `Check the payoff table: Share+Share = +2 each, Keep+Share = +3 / -1, Keep+Keep = 0 each.`,
@@ -348,21 +365,33 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
     };
   }
 
-  // Tier 3: tournament with noise
+  // Tier 3: tournament with varied rounds and noise
+  const roundOptions = [8, 10, 12, 15];
+  const rounds = roundOptions[randInt(rng, 0, roundOptions.length - 1)];
   const tournaments = [
+    {
+      noise_pct: 0,
+      answer: "Copycat",
+      explain: "In a zero-noise repeated tournament, Copycat earns +2/round against friendly bots and limits losses to cheats.",
+    },
+    {
+      noise_pct: 2,
+      answer: "Copycat",
+      explain: "With low noise (2%), Copycat recovers quickly from rare mistakes while staying safe against cheats.",
+    },
     {
       noise_pct: 5,
       answer: "Copycat",
       explain: "With small noise (5%), Copycat recovers quickly from accidental cheats and cooperates with other friendly bots.",
     },
     {
-      noise_pct: 0,
+      noise_pct: 8,
       answer: "Copycat",
-      explain: "In a zero-noise repeated tournament, Copycat earns +2/round against friendly bots and limits losses to cheats.",
+      explain: "With moderate noise (8%), Grudger gets stuck cheating forever, while Copycat can still recover.",
     },
   ];
   const t = tournaments[randInt(rng, 0, tournaments.length - 1)];
-  const prompt = `In a repeated tournament with ${t.noise_pct}% mistake noise, which strategy usually finishes #1?`;
+  const prompt = `In a ${rounds}-round repeated tournament with ${t.noise_pct}% mistake noise, which strategy usually finishes #1?`;
   return {
     node_id: "dm-trust-arena",
     card_seed: seed,
@@ -371,7 +400,7 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
     widget: {
       kind: "trust_arena",
       mode: "tournament",
-      rounds: 10,
+      rounds,
       payoffs,
       noise_pct: t.noise_pct,
       choices: ["Copycat", "Always Cheat", "Always Share", "Grudger"],
@@ -392,6 +421,7 @@ function generateTrustArena(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput 
 interface LabThemeSpec {
   theme: "plant" | "rocket" | "gear_cart";
   unit: string;
+  vocab_hints: string[];
   variables: Array<{ id: string; label: string; emoji: string; options: string[] }>;
 }
 
@@ -399,6 +429,7 @@ const LAB_THEMES: LabThemeSpec[] = [
   {
     theme: "plant",
     unit: "cm",
+    vocab_hints: ["variable", "control", "fair test", "growth"],
     variables: [
       { id: "sun", label: "Sunlight", emoji: "☀️", options: ["Shade", "Medium", "Bright"] },
       { id: "water", label: "Water", emoji: "💧", options: ["Low", "High"] },
@@ -408,6 +439,7 @@ const LAB_THEMES: LabThemeSpec[] = [
   {
     theme: "rocket",
     unit: "m",
+    vocab_hints: ["thrust", "drag", "variable", "fair test"],
     variables: [
       { id: "fuel", label: "Fuel Mix", emoji: "⛽", options: ["Low", "Turbo"] },
       { id: "fins", label: "Fin Size", emoji: "🪽", options: ["Small", "Large"] },
@@ -417,10 +449,61 @@ const LAB_THEMES: LabThemeSpec[] = [
   {
     theme: "gear_cart",
     unit: "m/s",
+    vocab_hints: ["friction", "slope", "variable", "fair test"],
     variables: [
       { id: "wheel", label: "Wheel Size", emoji: "🛞", options: ["Small", "Large"] },
       { id: "ramp", label: "Ramp Angle", emoji: "📐", options: ["Flat", "Steep"] },
       { id: "weight", label: "Load", emoji: "⚖️", options: ["Light", "Heavy"] },
+    ],
+  },
+  {
+    theme: "plant",
+    unit: "g",
+    vocab_hints: ["yeast", "temperature", "fair test", "control"],
+    variables: [
+      { id: "temp", label: "Warmth", emoji: "🌡️", options: ["Cool", "Warm"] },
+      { id: "sugar", label: "Sugar", emoji: "🍬", options: ["Pinch", "Spoon"] },
+      { id: "flour", label: "Flour", emoji: "🌾", options: ["White", "Whole"] },
+    ],
+  },
+  {
+    theme: "rocket",
+    unit: "sec",
+    vocab_hints: ["wing", "lift", "variable", "fair test"],
+    variables: [
+      { id: "paper", label: "Paper Weight", emoji: "📄", options: ["Light", "Heavy"] },
+      { id: "wings", label: "Wing Width", emoji: "✈️", options: ["Narrow", "Wide"] },
+      { id: "clip", label: "Nose Clip", emoji: "📎", options: ["Off", "On"] },
+    ],
+  },
+  {
+    theme: "gear_cart",
+    unit: "cm",
+    vocab_hints: ["bounce", "elasticity", "variable", "fair test"],
+    variables: [
+      { id: "drop", label: "Drop Height", emoji: "📏", options: ["Low", "High"] },
+      { id: "surface", label: "Floor Type", emoji: "🧱", options: ["Carpet", "Tile"] },
+      { id: "air", label: "Air Pressure", emoji: "💨", options: ["Soft", "Firm"] },
+    ],
+  },
+  {
+    theme: "plant",
+    unit: "min",
+    vocab_hints: ["dissolve", "solution", "variable", "fair test"],
+    variables: [
+      { id: "heat", label: "Water Temp", emoji: "♨️", options: ["Cold", "Warm"] },
+      { id: "stir", label: "Stirring", emoji: "🥄", options: ["None", "Fast"] },
+      { id: "size", label: "Crystal Size", emoji: "🧊", options: ["Fine", "Chunky"] },
+    ],
+  },
+  {
+    theme: "gear_cart",
+    unit: "m",
+    vocab_hints: ["magnet", "force", "variable", "fair test"],
+    variables: [
+      { id: "coils", label: "Wire Coils", emoji: "🌀", options: ["Few", "Many"] },
+      { id: "battery", label: "Battery", emoji: "🔋", options: ["Single", "Double"] },
+      { id: "core", label: "Core Metal", emoji: "🔩", options: ["Wood", "Iron"] },
     ],
   },
 ];
@@ -465,9 +548,9 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
         pod_b,
         prompt,
       },
-      vocab_hints: ["logic", "signal", "gate", "switch"],
+      vocab_hints: spec.vocab_hints,
       static_hints: {
-        default: "Check one step at a time and trace the clue carefully.",
+        default: "Check one step at a time and keep every other dial identical to Pod A.",
       },
       walkthrough_steps: [
         "In a fair test, you change ONLY ONE variable and keep everything else identical.",
@@ -489,7 +572,8 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
       [targetVar.id]: (pod_a[targetVar.id] + 1) % targetVar.options.length,
       [confounderVar.id]: (pod_a[confounderVar.id] + 1) % confounderVar.options.length,
     };
-      const prompt = `We want to test ${targetVar.label}. Which EXTRA variable broke the fair test between Pod A and Pod B?`;
+    const prompt = `We want to test ${targetVar.label}. Which EXTRA variable broke the fair test between Pod A and Pod B?`;
+    const choices = spec.variables.map((v) => v.label);
     return {
       node_id: "sci-variable-lab",
       card_seed: seed,
@@ -503,11 +587,12 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
         variables: spec.variables,
         pod_a,
         pod_b,
-          prompt,
+        choices,
+        prompt,
       },
-      vocab_hints: ["logic", "signal", "gate", "switch"],
+      vocab_hints: spec.vocab_hints,
       static_hints: {
-        default: "Check one step at a time and trace the clue carefully.",
+        default: "Compare Pod A and Pod B dial by dial to find the extra variable that changed.",
       },
       walkthrough_steps: [
         `Compare each dial in Pod A and Pod B one by one.`,
@@ -517,11 +602,14 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
     };
   }
 
-  // Tier 3: Discover the cause. Precompute test_outcomes for every dial combo.
-  // DO NOT expose winning_var_id in widget!
+  // Tier 3: Discover the cause. Randomize pod_a and DO NOT leak winning state on pod_b.
   const winningIdx = randInt(rng, 0, spec.variables.length - 1);
   const winningVar = spec.variables[winningIdx];
   const test_outcomes: Record<string, number> = {};
+
+  for (const v of spec.variables) {
+    pod_a[v.id] = randInt(rng, 0, v.options.length - 1);
+  }
 
   const buildCombos = (idx: number, current: Record<string, number>) => {
     if (idx === spec.variables.length) {
@@ -540,7 +628,6 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
   buildCombos(0, {});
 
   const pod_b: Record<string, number> = { ...pod_a };
-  pod_b[winningVar.id] = winningVar.options.length - 1;
   const prompt = "Run fair tests in Pod A and Pod B! Which single variable causes the big boost?";
   const choices = spec.variables.map((v) => v.label);
   return {
@@ -560,9 +647,9 @@ function generateVariableLab(seed: string, tier: 1 | 2 | 3 = 1): GeneratorOutput
       choices,
       prompt,
     },
-    vocab_hints: ["logic", "strategy", "trust", "fair test"],
+    vocab_hints: spec.vocab_hints,
     static_hints: {
-      default: "Test one clue at a time and compare the outcomes carefully.",
+      default: "Change one dial in Pod B at a time and compare the test outcomes.",
     },
     walkthrough_steps: [
       "Change only ONE dial in Pod B at a time and click RUN TEST to compare the bars.",

@@ -282,9 +282,7 @@ export function BinaryBeaconWidget({
             </div>
 
             {grid.map((row, r) => {
-              const rowSumMod2 = row.reduce((a, b) => a + b, 0) % 2;
-              const isRowBad = checkedRows[r] && rowSumMod2 !== rowParity[r];
-              const isRowOk = checkedRows[r] && rowSumMod2 === rowParity[r];
+              const isRowPinned = Boolean(checkedRows[r]);
 
               return (
                 <Fragment key={r}>
@@ -320,13 +318,11 @@ export function BinaryBeaconWidget({
                       setCheckedRows((prev) => ({ ...prev, [r]: !prev[r] }))
                     }
                     className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border-2 text-xs font-extrabold transition ${
-                      isRowBad
-                        ? "border-rose-500 bg-rose-100 text-rose-900"
-                        : isRowOk
-                          ? "border-emerald-500 bg-emerald-100 text-emerald-900"
-                          : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                      isRowPinned
+                        ? "border-slate-600 bg-slate-200 text-slate-900 ring-2 ring-slate-300"
+                        : "border-indigo-200 bg-indigo-50 text-indigo-800"
                     }`}
-                    title="Tap to check this row's parity"
+                    title="Tap to pin a reminder note on this row"
                   >
                     {rowParity[r]}
                   </button>
@@ -339,9 +335,7 @@ export function BinaryBeaconWidget({
               Col P
             </div>
             {[0, 1, 2].map((c) => {
-              const colSumMod2 = (grid[0][c] + grid[1][c] + grid[2][c]) % 2;
-              const isColBad = checkedCols[c] && colSumMod2 !== colParity[c];
-              const isColOk = checkedCols[c] && colSumMod2 === colParity[c];
+              const isColPinned = Boolean(checkedCols[c]);
               return (
                 <button
                   key={`cp-${c}`}
@@ -350,13 +344,11 @@ export function BinaryBeaconWidget({
                     setCheckedCols((prev) => ({ ...prev, [c]: !prev[c] }))
                   }
                   className={`flex min-h-11 min-w-11 items-center justify-center rounded-xl border-2 text-xs font-extrabold transition ${
-                    isColBad
-                      ? "border-rose-500 bg-rose-100 text-rose-900"
-                      : isColOk
-                        ? "border-emerald-500 bg-emerald-100 text-emerald-900"
-                        : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                    isColPinned
+                      ? "border-slate-600 bg-slate-200 text-slate-900 ring-2 ring-slate-300"
+                      : "border-indigo-200 bg-indigo-50 text-indigo-800"
                   }`}
-                  title="Tap to check this column's parity"
+                  title="Tap to pin a reminder note on this column"
                 >
                   {colParity[c]}
                 </button>

@@ -70,8 +70,8 @@ async function main() {
         ux_skin: "early_reader",
         xp: 120,
         mastery: [
-          { node_id: "math_add_sub_within_20", status: "mastered", streak: 4 },
-          { node_id: "math_place_value_tens_ones", status: "practicing", streak: 2 },
+          { node_id: "math-make-ten-bonds", status: "mastered", streak: 4 },
+          { node_id: "math-place-value-tens", status: "practicing", streak: 2 },
         ],
       },
       {
@@ -83,8 +83,8 @@ async function main() {
         ux_skin: "studio",
         xp: 240,
         mastery: [
-          { node_id: "alg_linear_equations", status: "mastered", streak: 4 },
-          { node_id: "alg_quadratics_intro", status: "practicing", streak: 1 },
+          { node_id: "math-linear-equations", status: "mastered", streak: 4 },
+          { node_id: "math-quadratics-systems", status: "practicing", streak: 1 },
         ],
       },
     ];
@@ -110,9 +110,8 @@ async function main() {
 
       for (const m of p.mastery) {
         await client.query(
-          `INSERT INTO skill_mastery (child_id, node_id, status, streak)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (child_id, node_id) DO NOTHING`,
+          `INSERT INTO mastery_evidence (child_id, node_id, status, streak, evaluator_tag)
+           VALUES ($1, $2, $3, $4, 'deterministic')`,
           [childId, m.node_id, m.status, m.streak],
         );
       }

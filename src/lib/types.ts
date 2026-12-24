@@ -39,7 +39,7 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
 export type ArcPhase = "warmup" | "frontier" | "closer" | "wrapped";
 export type SkillStatus = "attempted" | "practicing" | "mastered";
-export type SpendBucket = "llm" | "stt" | "rubric";
+export type SpendBucket = "llm" | "stt" | "rubric" | "gen";
 export type InputMode = "text" | "stt_batch" | "stt_browser";
 export type ThemeId =
   | "anime_guild"
@@ -545,5 +545,6 @@ export const TutorTurnRequestSchema = z.object({
   debate_round: z.union([z.literal(1), z.literal(2)]).optional(),
   prior_objection: z.string().max(600).optional(),
   request_hint: z.boolean().optional(),
+  response_time_ms: z.number().int().min(0).max(3_600_000).optional(),
 });
 export type TutorTurnRequest = z.infer<typeof TutorTurnRequestSchema>;

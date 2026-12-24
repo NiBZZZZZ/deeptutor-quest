@@ -20,9 +20,11 @@ interface BrowserSpeechRecognition {
 
 export function PushToTalkInput({
   nodeId,
+  sessionId,
   onSend,
 }: {
   nodeId: string;
+  sessionId?: string | null;
   onSend: (transcript: string, mode: InputMode) => void;
 }) {
   const [recording, setRecording] = useState(false);
@@ -32,6 +34,7 @@ export function PushToTalkInput({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -45,6 +48,14 @@ export function PushToTalkInput({
   useEffect(() => {
     return () => {
       clearRecordingTimeout();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore already-stopped recognition
+      }
+      if (recorderRef.current?.state === "recording") {
+        recorderRef.current.stop();
+      }
     };
   }, []);
 
@@ -67,6 +78,7 @@ export function PushToTalkInput({
     }
 
     const recognition = new ctor();
+    recognitionRef.current = recognition;
     recognition.lang = "en-US";
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
@@ -122,6 +134,9 @@ export function PushToTalkInput({
           const form = new FormData();
           form.append("audio", blob, "answer.webm");
           form.append("node_id", nodeId);
+          if (sessionId) {
+            form.append("session_id", sessionId);
+          }
           const res = await fetch("/api/tutor/stt", { method: "POST", body: form });
           const data = (await res.json()) as {
             transcript?: string;
@@ -165,6 +180,11 @@ export function PushToTalkInput({
     clearRecordingTimeout();
     if (recorderRef.current?.state === "recording") {
       recorderRef.current.stop();
+    }
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore already-stopped recognition
     }
     setRecording(false);
   }

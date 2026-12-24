@@ -10,7 +10,7 @@ const LLM_TIMEOUT_MS = 12_000;
 const MAX_CHILD_OUTPUT_TOKENS = 250;
 const MAX_RUBRIC_OUTPUT_TOKENS = 380;
 
-function getCoachModel(): string {
+export function getCoachModel(): string {
   return process.env.GEMINI_COACH_MODEL?.trim() || "gemini-3.5-flash-lite";
 }
 
@@ -125,5 +125,75 @@ export async function callGeminiRubric(params: {
     data: parsed,
     inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
     outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+  };
+}
+
+export async function callGeminiCardBatch(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  responseSchema?: Record<string, unknown>;
+  timeoutMs?: number;
+}): Promise<{
+  rawText: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+}> {
+  const ai = getClient();
+  const model = getCoachModel();
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: params.userPrompt,
+      config: {
+        systemInstruction: params.systemPrompt,
+        maxOutputTokens: 2200,
+        temperature: 0.7,
+        responseMimeType: "application/json",
+        ...(params.responseSchema ? { responseSchema: params.responseSchema } : {}),
+      },
+    }),
+    params.timeoutMs ?? 8_000,
+  );
+
+  return {
+    rawText: response.text ?? "",
+    inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
+    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+    model,
+  };
+}
+
+export async function callGeminiCardVerifier(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}): Promise<{
+  rawText: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+}> {
+  const ai = getClient();
+  const model = getCoachModel();
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: params.userPrompt,
+      config: {
+        systemInstruction: params.systemPrompt,
+        maxOutputTokens: 140,
+        temperature: 0.0,
+        responseMimeType: "application/json",
+      },
+    }),
+    params.timeoutMs ?? 5_000,
+  );
+
+  return {
+    rawText: response.text ?? "",
+    inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
+    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+    model,
   };
 }

@@ -255,20 +255,18 @@ export function ConstraintForgeWidget({
 
   return (
     <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
-      {/* Live Constraint Meters */}
+      {/* Constraint Meters (neutral until submitted so kids can't brute-force by green/red oracle) */}
       <div className="grid gap-2.5 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] font-extrabold">
             <span className="text-slate-700">Cost</span>
-            <span className={costOk ? "text-emerald-700" : "text-rose-700"}>
-              {totals.cost} / {widget.max_cost} {costOk ? "✓" : "Over!"}
+            <span className="text-slate-600">
+              {totals.cost} / {widget.max_cost} max
             </span>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                costOk ? "bg-emerald-500" : "bg-rose-500"
-              }`}
+              className="h-full rounded-full bg-indigo-500 transition-all duration-300"
               style={{ width: `${costPct}%` }}
             />
           </div>
@@ -277,15 +275,13 @@ export function ConstraintForgeWidget({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] font-extrabold">
             <span className="text-slate-700">Weight</span>
-            <span className={weightOk ? "text-emerald-700" : "text-rose-700"}>
-              {totals.weight} / {widget.max_weight} {weightOk ? "✓" : "Over!"}
+            <span className="text-slate-600">
+              {totals.weight} / {widget.max_weight} max
             </span>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                weightOk ? "bg-emerald-500" : "bg-rose-500"
-              }`}
+              className="h-full rounded-full bg-indigo-500 transition-all duration-300"
               style={{ width: `${weightPct}%` }}
             />
           </div>
@@ -294,15 +290,13 @@ export function ConstraintForgeWidget({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] font-extrabold">
             <span className="text-slate-700">Power (min)</span>
-            <span className={powerOk ? "text-emerald-700" : "text-rose-700"}>
-              {totals.power} / {widget.min_power} {powerOk ? "✓" : "Low!"}
+            <span className="text-slate-600">
+              {totals.power} / {widget.min_power} min
             </span>
           </div>
           <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                powerOk ? "bg-emerald-500" : "bg-rose-500"
-              }`}
+              className="h-full rounded-full bg-indigo-500 transition-all duration-300"
               style={{ width: `${powerPct}%` }}
             />
           </div>

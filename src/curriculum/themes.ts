@@ -168,6 +168,12 @@ export const SKIN_LEXICON: Record<
     gauntletLabel: string;
     switchLabel: string;
     xpUnit: string;
+    freshBadge: string;
+    revealHeader: string;
+    revealCta: string;
+    skeletonLoading: string;
+    streakResetNote: string;
+    rushTapNote: string;
   }
 > = {
   early_reader: {
@@ -177,6 +183,12 @@ export const SKIN_LEXICON: Record<
     gauntletLabel: "Quick Practice",
     switchLabel: "Pick a Mission",
     xpUnit: "Stars",
+    freshBadge: "✨ Brand-New Story",
+    revealHeader: "Good try! Let's look at the clue",
+    revealCta: "Got It — New Story! →",
+    skeletonLoading: "✨ Making a brand-new story...",
+    streakResetNote: "Fresh start! 3 stars in a row unlocks the Star Challenge.",
+    rushTapNote: "Pause and read one clue first — you've got this!",
   },
   explorer: {
     mapTitle: "Quest Map",
@@ -185,6 +197,12 @@ export const SKIN_LEXICON: Record<
     gauntletLabel: "Speed Gauntlet",
     switchLabel: "Switch Quest",
     xpUnit: "XP",
+    freshBadge: "✨ Fresh Quest",
+    revealHeader: "Not quite — here's the clue",
+    revealCta: "Got It — Try a Fresh Problem →",
+    skeletonLoading: "✨ Crafting a fresh quest...",
+    streakResetNote: "Streak reset (0/3) — next fresh card starts a new run.",
+    rushTapNote: "Quick tap! Take a moment to check the clue next time.",
   },
   studio: {
     mapTitle: "Skill Graph",
@@ -193,5 +211,11 @@ export const SKIN_LEXICON: Record<
     gauntletLabel: "Timed Review",
     switchLabel: "Change Topic",
     xpUnit: "Pts",
+    freshBadge: "New Variant",
+    revealHeader: "Answer Review",
+    revealCta: "Continue to New Problem →",
+    skeletonLoading: "Generating a new problem...",
+    streakResetNote: "Mastery streak reset (0/3).",
+    rushTapNote: "Submitted quickly — verify key details before locking in.",
   },
 };

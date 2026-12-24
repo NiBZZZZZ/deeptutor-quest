@@ -43,8 +43,8 @@ const FERMI_SCENARIOS: readonly FermiScenario[] = [
     unit: "bowls",
     prompt: "Break it into students, days per week, and weeks.",
     steps: [
-      { id: "students", label: "Students in class", unit: "students", min: 10, max: 35, step: 1, anchor: 20, default_value: 14, anchor_hint: "A typical class is around 20 kids." },
-      { id: "days", label: "Cereal mornings/week", unit: "days", min: 1, max: 7, step: 1, anchor: 3, default_value: 5, anchor_hint: "Many kids eat cereal ~3 days a week." },
+      { id: "students", label: "Students in class", unit: "students", min: 10, max: 35, step: 1, anchor: 20, default_value: 10, anchor_hint: "A typical class is around 20 kids." },
+      { id: "days", label: "Cereal mornings/week", unit: "days", min: 1, max: 7, step: 1, anchor: 3, default_value: 2, anchor_hint: "Many kids eat cereal ~3 days a week." },
       { id: "weeks", label: "Weeks in a month", unit: "weeks", min: 2, max: 6, step: 1, anchor: 4, default_value: 2, anchor_hint: "One month is about 4 weeks." },
     ],
   },
@@ -80,9 +80,9 @@ const FERMI_SCENARIOS: readonly FermiScenario[] = [
     unit: "beats",
     prompt: "Use minutes played, beats per minute while running, and game count.",
     steps: [
-      { id: "games", label: "Games played", unit: "games", min: 1, max: 4, step: 1, anchor: 1, default_value: 2, anchor_hint: "Focus on 1 full game." },
-      { id: "mins", label: "Minutes on the field", unit: "mins", min: 20, max: 90, step: 5, anchor: 60, default_value: 40, anchor_hint: "A youth match is about 60 minutes." },
-      { id: "bpm", label: "Heartbeats per minute", unit: "bpm", min: 60, max: 180, step: 10, anchor: 140, default_value: 100, anchor_hint: "Running heart rate is ~130–150 bpm." },
+      { id: "games", label: "Games played", unit: "games", min: 1, max: 4, step: 1, anchor: 1, default_value: 1, anchor_hint: "Focus on 1 full game." },
+      { id: "mins", label: "Minutes on the field", unit: "mins", min: 20, max: 90, step: 5, anchor: 60, default_value: 30, anchor_hint: "A youth match is about 60 minutes." },
+      { id: "bpm", label: "Heartbeats per minute", unit: "bpm", min: 60, max: 180, step: 10, anchor: 140, default_value: 80, anchor_hint: "Running heart rate is ~130–150 bpm." },
     ],
   },
   {

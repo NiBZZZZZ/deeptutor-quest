@@ -99,6 +99,8 @@ export function applyCardOutcome(params: {
   current: NodeProgressState;
   passedUnassisted: boolean;
   isBossAttempt: boolean;
+  outcome?: "clean_pass" | "assisted_pass" | "failed_card";
+  streakTarget?: number;
   now?: Date;
 }): {
   nextState: NodeProgressState;
@@ -107,8 +109,11 @@ export function applyCardOutcome(params: {
 } {
   const now = params.now ?? new Date();
   const current = params.current;
+  const streakTarget = params.streakTarget ?? 3;
+  const effectiveOutcome =
+    params.outcome ?? (params.passedUnassisted ? "clean_pass" : "failed_card");
 
-  if (params.passedUnassisted) {
+  if (effectiveOutcome === "clean_pass") {
     if (params.isBossAttempt) {
       return {
         nextState: {
@@ -125,7 +130,7 @@ export function applyCardOutcome(params: {
 
     const nextStreak = current.streak + 1;
     const bossDueAt =
-      nextStreak >= 3 && current.status !== "mastered"
+      nextStreak >= streakTarget && current.status !== "mastered"
         ? current.bossDueAt ?? computeBossDueAt(now)
         : current.bossDueAt;
 
@@ -152,6 +157,22 @@ export function applyCardOutcome(params: {
         consecutiveFailures: 0,
         bossDueAt,
         gapFlag: current.gapFlag,
+      },
+      stepDownNodeId: null,
+      flaggedPrerequisiteGap: false,
+    };
+  }
+
+  if (effectiveOutcome === "assisted_pass") {
+    return {
+      nextState: {
+        status: current.status === "attempted" ? "practicing" : current.status,
+        streak: current.streak,
+        consecutiveFailures: current.consecutiveFailures,
+        bossDueAt: current.bossDueAt,
+        gapFlag: current.gapFlag,
+        stabilityDays: current.stabilityDays,
+        nextReviewAt: current.nextReviewAt,
       },
       stepDownNodeId: null,
       flaggedPrerequisiteGap: false,

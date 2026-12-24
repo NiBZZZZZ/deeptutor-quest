@@ -60,21 +60,54 @@ export function getTrackBCardFromRegistry(
   nodeId: string,
   seed: string,
   prevSeed?: string,
+  options?: {
+    excludeSeeds?: Set<string>;
+    orderedSeen?: string[];
+    extraCards?: TrackBCard[];
+  },
 ): TrackBCard | undefined {
-  const allCards = getAllTrackBCards();
+  const staticCards = getAllTrackBCards();
+  const extraCards = options?.extraCards ?? [];
+  const allCards = extraCards.length > 0 ? [...staticCards, ...extraCards] : staticCards;
   const exact = allCards.find(
     (card) => card.node_id === nodeId && card.card_seed === seed,
   );
   if (exact) return exact;
 
   const matching = allCards.filter((card) => card.node_id === nodeId);
-  if (matching.length === 0) return allCards[0];
+  if (matching.length === 0) return staticCards[0];
+
+  const excluded = new Set<string>(options?.excludeSeeds ?? []);
+  if (prevSeed) excluded.add(prevSeed);
+
+  const unseen = matching.filter((card) => !excluded.has(card.card_seed));
+  const rng = createRng(seed);
+  if (unseen.length > 0) {
+    return unseen[randInt(rng, 0, unseen.length - 1)];
+  }
+
+  // All cards seen: pick least-recently-seen using orderedSeen (most-recent-first).
+  const orderedSeen = options?.orderedSeen ?? [];
+  if (orderedSeen.length > 0) {
+    const seenRank = new Map<string, number>();
+    for (let i = 0; i < orderedSeen.length; i += 1) {
+      if (!seenRank.has(orderedSeen[i])) {
+        seenRank.set(orderedSeen[i], i);
+      }
+    }
+    const sorted = [...matching].sort((a, b) => {
+      const ra = seenRank.get(a.card_seed) ?? Number.MAX_SAFE_INTEGER;
+      const rb = seenRank.get(b.card_seed) ?? Number.MAX_SAFE_INTEGER;
+      return rb - ra;
+    });
+    // Never pick the single most-recent card when >1 exist.
+    return sorted[0];
+  }
 
   const pool =
     prevSeed && matching.length > 1
       ? matching.filter((card) => card.card_seed !== prevSeed)
       : matching;
-  const rng = createRng(seed);
   return pool[randInt(rng, 0, pool.length - 1)];
 }
 

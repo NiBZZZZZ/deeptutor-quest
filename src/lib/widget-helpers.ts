@@ -118,3 +118,65 @@ export function widgetIsTapOnly(widget: WidgetPayload | undefined): boolean {
   if (wKind === "fraction_remainder") return false;
   return widgetHasDedicatedInput(widget);
 }
+
+export function isFiniteChoiceCard(
+  card: {
+    track?: "A" | "B";
+    card_mode?: string;
+    widget?: WidgetPayload;
+    card?: { rung?: 1 | 2 | 3; card_mode?: string };
+  } | null,
+  steelmanCleared = false,
+): boolean {
+  if (!card) return false;
+  if (card.track === "B") {
+    const mode = card.card?.card_mode ?? card.card_mode;
+    const rung = card.card?.rung;
+    return Boolean(
+      rung === 1 ||
+        mode === "tap_sentence" ||
+        mode === "source_check" ||
+        mode === "weasel_xray" ||
+        mode === "stamp_sort" ||
+        (mode === "debate_spar" && !steelmanCleared),
+    );
+  }
+  const w = card.widget;
+  if (!w) return false;
+  if (
+    w.kind === "odds_compare" ||
+    w.kind === "rule_cards" ||
+    w.kind === "truth_island" ||
+    w.kind === "venn_logic" ||
+    w.kind === "rookie_bot" ||
+    w.kind === "cube_net" ||
+    w.kind === "logic_circuit" ||
+    (w.kind === "binary_beacon" && w.mode === "parity_glitch")
+  ) {
+    return true;
+  }
+  if (
+    w.kind === "real_world_card" &&
+    (w.variant === "deal_compare" ||
+      w.variant === "growth_race" ||
+      w.variant === "sneaky_chart" ||
+      w.variant === "feed_sim") &&
+    widgetHasChoices(w)
+  ) {
+    return true;
+  }
+  if (
+    (w.kind === "logic_grid" ||
+      w.kind === "variable_lab" ||
+      w.kind === "pipeline_flow" ||
+      w.kind === "task_dag" ||
+      w.kind === "ten_frame" ||
+      w.kind === "coordinate_plotter" ||
+      w.kind === "code_trace_debugger" ||
+      w.kind === "data_distribution_lab") &&
+    widgetHasChoices(w)
+  ) {
+    return true;
+  }
+  return false;
+}

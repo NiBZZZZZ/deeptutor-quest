@@ -86,9 +86,12 @@ export async function GET(req: NextRequest) {
     }
     const pool = getPool();
     const all = await listKidPuzzlesForChild(pool, childId);
-    const incoming = all.filter(
-      (p) => p.target_role === "sibling" && p.target_child_id === childId,
-    );
+    const incoming = all
+      .filter((p) => p.target_role === "sibling" && p.target_child_id === childId)
+      .map(({ canonical_answer: _hidden, ...rest }) => {
+        void _hidden;
+        return rest;
+      });
     const created = all.filter((p) => p.creator_child_id === childId);
     return NextResponse.json({ incoming, created });
   } catch (err) {
@@ -248,8 +251,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const responsePuzzle =
+      !isParentSolve && !correct
+        ? (() => {
+            const { canonical_answer: _hidden, ...rest } = updated ?? puzzle;
+            void _hidden;
+            return rest;
+          })()
+        : (updated ?? puzzle);
+
     return NextResponse.json({
-      puzzle: updated ?? puzzle,
+      puzzle: responsePuzzle,
       correct,
       xp_awarded: xpAwarded,
     });

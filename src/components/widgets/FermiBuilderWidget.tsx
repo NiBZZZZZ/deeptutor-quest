@@ -28,28 +28,33 @@ function orderOfMagnitudeBadge(value: number): string {
 export function FermiBuilderWidget({
   widget,
   onChangeValue,
+  showHints = false,
 }: {
   widget: FermiBuilderPayload;
   value?: string;
   onChangeValue: (val: string) => void;
+  showHints?: boolean;
 }) {
   const [values, setValues] = useState<number[]>(() =>
     widget.steps.map((s) => s.default_value),
   );
+  const [touched, setTouched] = useState(false);
 
   const product = values.reduce((acc, v) => acc * v, 1);
 
   useEffect(() => {
     setValues(widget.steps.map((s) => s.default_value));
+    setTouched(false);
   }, [widget.scenario, widget.steps]);
 
   useEffect(() => {
-    onChangeValue(String(product));
-  }, [product, onChangeValue]);
+    onChangeValue(touched ? String(product) : "");
+  }, [product, touched, onChangeValue]);
 
   const updateStep = (idx: number, nextRaw: number) => {
     const spec = widget.steps[idx];
     const clamped = Math.max(spec.min, Math.min(spec.max, nextRaw));
+    setTouched(true);
     setValues((prev) => prev.map((v, i) => (i === idx ? clamped : v)));
   };
 
@@ -83,7 +88,9 @@ export function FermiBuilderWidget({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-bold text-slate-900">{spec.label}</p>
-                  <p className="text-xs text-slate-600">{spec.anchor_hint}</p>
+                  {showHints && (
+                    <p className="text-xs text-slate-600">{spec.anchor_hint}</p>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button

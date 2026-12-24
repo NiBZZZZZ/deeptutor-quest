@@ -5,6 +5,8 @@ import {
   commitBucketBudget,
   reserveBucketBudget,
 } from "@/admin/caps";
+import { resolveTrackBCard } from "@/curriculum/card-resolver";
+import { fingerprintTrackACard } from "@/curriculum/fingerprint";
 import {
   getAllSkillNodes,
   getAllTrackBCards,
@@ -12,6 +14,7 @@ import {
   getTrackBCardFromRegistry,
 } from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
+import { classifyCardAntiGuessPolicy } from "@/eval/anti-guess";
 import { runDebateChallenger, runSocraticCoach } from "@/eval/coach";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import { gradeTrackBRubric } from "@/eval/rubric";
@@ -680,6 +683,7 @@ export async function POST(req: NextRequest) {
             diagnostic,
             errorCode: verdict.error_code,
             ageBand,
+            gradeBand,
           });
           if (!coached.usedFallback) {
             store.llmCents += 1;
@@ -776,12 +780,39 @@ export async function POST(req: NextRequest) {
             errorCode = det.errorCode;
             if (det.skipOutcome) skipOutcome = true;
             if (det.isSteelmanStep) isSteelmanStep = true;
+            const isChoiceReveal = !det.correct && !det.bossFailed;
+            const canonicalLabel =
+              card.card_mode === "stamp_sort" && card.statements
+                ? card.statements.map((s, i) => `${i + 1}: ${s.expected}`).join(" · ")
+                : card.card_mode === "weasel_xray" &&
+                    card.weasel_options &&
+                    card.correct_weasel_index !== undefined
+                  ? card.weasel_options[card.correct_weasel_index]
+                  : card.card_mode === "debate_spar" &&
+                      card.steelman_choices &&
+                      card.correct_steelman_index !== undefined
+                    ? card.steelman_choices[card.correct_steelman_index]
+                    : card.correct_sentence_index !== undefined
+                      ? card.sentences[card.correct_sentence_index]
+                      : undefined;
             payload = {
               correct: det.correct,
               ...(det.bossFailed ? { boss_failed: true } : {}),
               ...(det.steelmanPassed !== undefined
                 ? { steelman_passed: det.steelmanPassed }
                 : {}),
+              ...(isChoiceReveal
+                ? {
+                    choice_reveal: true,
+                    walkthrough: true,
+                    swap_required: true,
+                    choice_card: true,
+                    hint_count: 1,
+                    canonical_answer: canonicalLabel,
+                    picked_answer: det.turnContent,
+                    why_clue: card.why_clue ?? det.reply,
+                  }
+                : { choice_card: true }),
               evaluator_tag: "deterministic",
               error_code: errorCode,
               intent: "on_task",
@@ -1127,10 +1158,32 @@ export async function POST(req: NextRequest) {
         staticHints: generated.static_hints,
       });
       errorCode = verdict.error_code;
+      const trackAPolicy = classifyCardAntiGuessPolicy({
+        track: "A",
+        widget: generated.widget,
+        isGauntlet: input.card_mode === "gauntlet",
+        isTeachRookie,
+        isBossAttempt,
+      });
+      const _fpA = fingerprintTrackACard(generated);
+      void _fpA;
+      const rushedA = Boolean(
+        !verdict.correct &&
+          trackAPolicy.choiceLock &&
+          typeof input.response_time_ms === "number" &&
+          input.response_time_ms < trackAPolicy.rapidThresholdMs,
+      );
 
       if (verdict.correct) {
+        await pool
+          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+            childId,
+            node.id,
+          ])
+          .catch(() => {});
         responsePayload = {
           correct: true,
+          choice_card: trackAPolicy.choiceLock,
           evaluator_tag: "deterministic",
           intent: "on_task",
           reply: isTeachRookie
@@ -1140,9 +1193,16 @@ export async function POST(req: NextRequest) {
           coach_source: "deterministic",
         };
       } else if (isBossAttempt) {
+        await pool
+          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+            childId,
+            node.id,
+          ])
+          .catch(() => {});
         responsePayload = {
           correct: false,
           boss_failed: true,
+          choice_card: trackAPolicy.choiceLock,
           evaluator_tag: "deterministic",
           error_code: verdict.error_code,
           intent: "on_task",
@@ -1152,7 +1212,49 @@ export async function POST(req: NextRequest) {
           llm_called: false,
           coach_source: "boss_block",
         };
+      } else if (trackAPolicy.choiceLock && !isTeachRookie) {
+        await Promise.all([
+          pool.query(
+            `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+             VALUES ($1, $2, $3, 'locked', 1, 1, now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET status = 'locked',
+                   attempt_count = card_attempt_state.attempt_count + 1,
+                   hint_count = GREATEST(card_attempt_state.hint_count, 1),
+                   updated_at = now()`,
+            [childId, input.card_seed, node.id],
+          ),
+          pool.query(
+            `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
+            [childId, node.id],
+          ),
+        ]).catch(() => {});
+        responsePayload = {
+          correct: false,
+          choice_card: true,
+          choice_reveal: true,
+          walkthrough: true,
+          swap_required: true,
+          rushed: rushedA,
+          canonical_answer: generated.answer.value,
+          picked_answer: input.answer,
+          why_clue: verdict.static_hint ?? generated.static_hints.default,
+          walkthrough_steps: generated.walkthrough_steps ?? [],
+          evaluator_tag: "deterministic",
+          error_code: verdict.error_code,
+          intent: "on_task",
+          reply: verdict.static_hint ?? generated.static_hints.default,
+          hint_count: 1,
+          llm_called: false,
+          coach_source: "walkthrough",
+        };
       } else if (input.hint_count >= 2) {
+        await pool
+          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+            childId,
+            node.id,
+          ])
+          .catch(() => {});
         responsePayload = {
           correct: false,
           walkthrough: true,
@@ -1208,6 +1310,7 @@ export async function POST(req: NextRequest) {
             diagnostic,
             errorCode: verdict.error_code,
             ageBand,
+            gradeBand,
           });
           intent = coached.result.intent;
           await commitBucketBudget({
@@ -1233,10 +1336,20 @@ export async function POST(req: NextRequest) {
         }
       }
     } else {
-      const card = getTrackBCardFromRegistry(node.id, input.card_seed);
-      if (!card) {
-        return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
+      const resolvedTrackB = await resolveTrackBCard(pool, node.id, input.card_seed);
+      if (resolvedTrackB.status !== "ok") {
+        return NextResponse.json(
+          {
+            error:
+              resolvedTrackB.status === "expired"
+                ? "This fresh card expired. Loading a new one!"
+                : "Track B card not found",
+            swap_required: resolvedTrackB.status === "expired",
+          },
+          { status: resolvedTrackB.status === "expired" ? 410 : 404 },
+        );
       }
+      const card = resolvedTrackB.card;
       if (card.node_id !== node.id) {
         return NextResponse.json(
           { error: "card_seed does not match node_id" },
@@ -1309,11 +1422,68 @@ export async function POST(req: NextRequest) {
           errorCode = det.errorCode;
           if (det.skipOutcome) skipOutcome = true;
           if (det.isSteelmanStep) isSteelmanStep = true;
+          const isChoiceReveal = !det.correct && !det.bossFailed;
+          const rushed = Boolean(
+            !det.correct &&
+              typeof input.response_time_ms === "number" &&
+              input.response_time_ms < 4000,
+          );
+          const canonicalLabel =
+            card.card_mode === "stamp_sort" && card.statements
+              ? card.statements.map((s, i) => `${i + 1}: ${s.expected}`).join(" · ")
+              : card.card_mode === "weasel_xray" &&
+                  card.weasel_options &&
+                  card.correct_weasel_index !== undefined
+                ? card.weasel_options[card.correct_weasel_index]
+                : card.card_mode === "debate_spar" &&
+                    card.steelman_choices &&
+                    card.correct_steelman_index !== undefined
+                  ? card.steelman_choices[card.correct_steelman_index]
+                  : card.correct_sentence_index !== undefined
+                    ? card.sentences[card.correct_sentence_index]
+                    : undefined;
+          // Lock card server-side & clear active_cards pin on solve or 1-shot choice reveal
+          await Promise.all([
+            pool.query(
+              `INSERT INTO card_attempt_state (child_id, card_seed, node_id, status, attempt_count, hint_count, updated_at)
+               VALUES ($1, $2, $3, $4, 1, $5, now())
+               ON CONFLICT (child_id, card_seed) DO UPDATE
+                 SET status = EXCLUDED.status,
+                     attempt_count = card_attempt_state.attempt_count + 1,
+                     hint_count = GREATEST(card_attempt_state.hint_count, EXCLUDED.hint_count),
+                     updated_at = now()`,
+              [
+                childId,
+                input.card_seed,
+                node.id,
+                det.correct ? "solved" : "locked",
+                det.correct ? 0 : 1,
+              ],
+            ),
+            pool.query(
+              `DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`,
+              [childId, node.id],
+            ),
+          ]).catch(() => {});
+
           responsePayload = {
             correct: det.correct,
             ...(det.bossFailed ? { boss_failed: true } : {}),
             ...(det.steelmanPassed !== undefined
               ? { steelman_passed: det.steelmanPassed }
+              : {}),
+            choice_card: true,
+            ...(isChoiceReveal
+              ? {
+                  choice_reveal: true,
+                  walkthrough: true,
+                  swap_required: true,
+                  hint_count: 1,
+                  rushed,
+                  canonical_answer: canonicalLabel,
+                  picked_answer: det.turnContent,
+                  why_clue: card.why_clue ?? det.reply,
+                }
               : {}),
             evaluator_tag: "deterministic",
             error_code: errorCode,
