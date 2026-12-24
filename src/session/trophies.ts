@@ -146,6 +146,72 @@ export const TROPHY_CATALOG: TrophyDefinition[] = [
     emoji: "🦊",
     description: "Chased a quick coin grab and lost long-term trust.",
   },
+  {
+    error_code: "syntax_malformed",
+    title: "Bracket Goblin",
+    emoji: "🧩",
+    description: "Left a parenthesis or symbol out of place.",
+  },
+  {
+    error_code: "algebra_equivalence",
+    title: "Term-Mixer Owl",
+    emoji: "🦉",
+    description: "Rearranged terms into a non-equivalent expression.",
+  },
+  {
+    error_code: "unsimplified_form",
+    title: "Extra-Terms Sloth",
+    emoji: "🦥",
+    description: "Stopped before combining like terms cleanly.",
+  },
+  {
+    error_code: "unfactored_form",
+    title: "Unpacked-Box Badger",
+    emoji: "🦡",
+    description: "Gave an expanded answer when factored form was needed.",
+  },
+  {
+    error_code: "coordinate_swapped",
+    title: "Axis-Flipper Bat",
+    emoji: "🦇",
+    description: "Mixed up horizontal (x) and vertical (y) order.",
+  },
+  {
+    error_code: "inequality_direction",
+    title: "Sign-Flipper Gecko",
+    emoji: "🦎",
+    description: "Forgot to flip an inequality sign when multiplying/dividing by a negative.",
+  },
+  {
+    error_code: "inequality_boundary",
+    title: "Open-Dot Raven",
+    emoji: "🐦",
+    description: "Mixed up < / > with ≤ / ≥ on the boundary.",
+  },
+  {
+    error_code: "missing_solution",
+    title: "Missing-Root Mole",
+    emoji: "🐹",
+    description: "Found one valid root and missed another.",
+  },
+  {
+    error_code: "extraneous_solution",
+    title: "Ghost-Root Moth",
+    emoji: "🦋",
+    description: "Included an extra solution that breaks the original equation.",
+  },
+  {
+    error_code: "exponent_magnitude",
+    title: "Zero-Shifter Hawk",
+    emoji: "🦅",
+    description: "Shifted a power-of-10 exponent off by one or more places.",
+  },
+  {
+    error_code: "percent_decimal_shift",
+    title: "Decimal-Hop Frog",
+    emoji: "🐸",
+    description: "Shifted between percent and decimal by a factor of 100.",
+  },
 ];
 
 export const TROPHY_BY_CODE = new Map<ErrorCode, TrophyDefinition>(

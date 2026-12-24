@@ -1,4 +1,4 @@
-import type { ThemeId } from "@/lib/types";
+import type { ThemeId, UxSkin } from "@/lib/types";
 
 export interface ThemeConfig {
   id: ThemeId;
@@ -85,13 +85,113 @@ export const THEMES: Record<ThemeId, ThemeConfig> = {
     greeting: "Game time! Warm up and dominate the scoreboard.",
     bossTitle: "Championship Final",
   },
+  studio_slate: {
+    id: "studio_slate",
+    label: "Studio Slate",
+    emoji: "◻",
+    badgeClass: "bg-slate-900 text-slate-100 border-slate-700",
+    accentBg: "bg-slate-900",
+    accentBar: "bg-slate-700",
+    rankTitles: [
+      "Tier 1",
+      "Tier 2",
+      "Tier 3",
+      "Tier 4",
+      "Tier 5",
+      "Tier 6",
+    ],
+    greeting: "Focused session ready. Pick a skill to practice.",
+    bossTitle: "Mastery Check",
+  },
+  studio_paper: {
+    id: "studio_paper",
+    label: "Studio Paper",
+    emoji: "▪",
+    badgeClass: "bg-stone-100 text-stone-800 border-stone-300",
+    accentBg: "bg-stone-800",
+    accentBar: "bg-stone-600",
+    rankTitles: [
+      "Level 1",
+      "Level 2",
+      "Level 3",
+      "Level 4",
+      "Level 5",
+      "Level 6",
+    ],
+    greeting: "Ready when you are. Select a topic to begin.",
+    bossTitle: "Mastery Check",
+  },
 };
 
-export const THEME_LIST: ThemeConfig[] = [
+export const EXPLORER_THEMES: ThemeConfig[] = [
   THEMES.anime_guild,
   THEMES.space_mechs,
   THEMES.animal_rescue,
   THEMES.sports,
 ];
 
+export const STUDIO_THEMES: ThemeConfig[] = [
+  THEMES.studio_slate,
+  THEMES.studio_paper,
+];
+
+export const THEME_LIST: ThemeConfig[] = [
+  ...EXPLORER_THEMES,
+  ...STUDIO_THEMES,
+];
+
 export const AVATAR_OPTIONS: string[] = ["🦊", "🐺", "🐉", "🤖", "🦅", "🐼", "🚀", "⚡"];
+
+export const INITIALS_AVATAR_OPTIONS: string[] = [
+  "A",
+  "B",
+  "C",
+  "D",
+  "E",
+  "J",
+  "K",
+  "L",
+  "M",
+  "N",
+  "R",
+  "S",
+  "T",
+  "Z",
+];
+
+export const SKIN_LEXICON: Record<
+  UxSkin,
+  {
+    mapTitle: string;
+    bossLabel: string;
+    rookieLabel: string;
+    gauntletLabel: string;
+    switchLabel: string;
+    xpUnit: string;
+  }
+> = {
+  early_reader: {
+    mapTitle: "My Adventure Map",
+    bossLabel: "Star Challenge",
+    rookieLabel: "Help Buddy",
+    gauntletLabel: "Quick Practice",
+    switchLabel: "Pick a Mission",
+    xpUnit: "Stars",
+  },
+  explorer: {
+    mapTitle: "Quest Map",
+    bossLabel: "Boss Stage",
+    rookieLabel: "Teach the Rookie",
+    gauntletLabel: "Speed Gauntlet",
+    switchLabel: "Switch Quest",
+    xpUnit: "XP",
+  },
+  studio: {
+    mapTitle: "Skill Graph",
+    bossLabel: "Mastery Check",
+    rookieLabel: "Error Analysis",
+    gauntletLabel: "Timed Review",
+    switchLabel: "Change Topic",
+    xpUnit: "Pts",
+  },
+};

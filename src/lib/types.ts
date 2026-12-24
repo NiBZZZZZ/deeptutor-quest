@@ -23,6 +23,17 @@ export const ErrorCodeSchema = z.enum([
   "spatial_orientation",
   "confounded_variable",
   "short_term_greed",
+  "syntax_malformed",
+  "algebra_equivalence",
+  "unsimplified_form",
+  "unfactored_form",
+  "coordinate_swapped",
+  "inequality_direction",
+  "inequality_boundary",
+  "missing_solution",
+  "extraneous_solution",
+  "exponent_magnitude",
+  "percent_decimal_shift",
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -30,8 +41,38 @@ export type ArcPhase = "warmup" | "frontier" | "closer" | "wrapped";
 export type SkillStatus = "attempted" | "practicing" | "mastered";
 export type SpendBucket = "llm" | "stt" | "rubric";
 export type InputMode = "text" | "stt_batch" | "stt_browser";
-export type ThemeId = "anime_guild" | "space_mechs" | "animal_rescue" | "sports";
+export type ThemeId =
+  | "anime_guild"
+  | "space_mechs"
+  | "animal_rescue"
+  | "sports"
+  | "studio_slate"
+  | "studio_paper";
 export type AgeBand = "7-8" | "9-11";
+export type GradeBand = "g1-2" | "g3-5" | "g6-8" | "g9-12";
+export type UxSkin = "early_reader" | "explorer" | "studio";
+export type TranscriptSharing = "full" | "summary_only" | "opt_in";
+
+export function ageBandToGradeBand(ageBand?: AgeBand | null): GradeBand {
+  return ageBand === "9-11" ? "g3-5" : "g1-2";
+}
+
+export function gradeBandToLegacyAgeBand(gradeBand?: GradeBand | null): AgeBand {
+  return gradeBand === "g1-2" ? "7-8" : "9-11";
+}
+
+export function gradeBandToDefaultSkin(gradeBand?: GradeBand | null): UxSkin {
+  if (gradeBand === "g1-2") return "early_reader";
+  if (gradeBand === "g6-8" || gradeBand === "g9-12") return "studio";
+  return "explorer";
+}
+
+export function gradeBandRange(gradeBand: GradeBand): [number, number] {
+  if (gradeBand === "g1-2") return [1, 2];
+  if (gradeBand === "g3-5") return [3, 5];
+  if (gradeBand === "g6-8") return [6, 8];
+  return [9, 12];
+}
 
 export interface ChildProfile {
   id: string;
@@ -41,6 +82,11 @@ export interface ChildProfile {
   xp: number;
   placement_completed: boolean;
   age_band?: AgeBand;
+  grade_band?: GradeBand;
+  grade_level?: number | null;
+  ux_skin?: UxSkin;
+  auto_read_aloud?: boolean;
+  transcript_sharing?: TranscriptSharing;
 }
 
 export interface SkillNode {
@@ -56,6 +102,12 @@ export interface SkillNode {
   min_operand: number | null;
   max_operand: number | null;
   vocab_hints: string[];
+  pack_id?: string;
+  grade_min?: number;
+  grade_max?: number;
+  tags?: string[];
+  placement_anchor?: boolean;
+  placement_strand?: "quant" | "reasoning" | "literacy";
 }
 
 export interface DiagnosticContext {
@@ -337,10 +389,63 @@ export type WidgetPayload =
       winning_var_id?: string;
       choices?: string[];
       prompt: string;
+    }
+  | {
+      kind: "ten_frame";
+      mode: "bonds" | "place_value" | "pattern";
+      filled?: number;
+      target?: number;
+      tens?: number;
+      ones?: number;
+      pattern_items?: string[];
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "coordinate_plotter";
+      mode: "plot_points" | "read_graph" | "draw_line" | "transform_curve";
+      x_range: [number, number];
+      y_range: [number, number];
+      grid_step?: number;
+      static_points?: Array<{ x: number; y: number; label?: string; open?: boolean }>;
+      static_curves?: Array<{ expr: string; label?: string; color?: string }>;
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "code_trace_debugger";
+      mode: "predict_output" | "fix_bug_line" | "complexity_match";
+      language_label: "Pseudocode" | "Python" | "SQL";
+      lines: string[];
+      watched_vars?: string[];
+      choices?: string[];
+      prompt: string;
+    }
+  | {
+      kind: "data_distribution_lab";
+      mode: "box_histogram" | "scatter_regression" | "bayes_grid" | "probability_sim";
+      title: string;
+      values?: number[];
+      points?: Array<{ x: number; y: number }>;
+      matrix?: {
+        row_labels: [string, string];
+        col_labels: [string, string];
+        cells: [[number, number], [number, number]];
+      };
+      choices?: string[];
+      prompt: string;
     };
 
 export interface CanonicalAnswer {
-  kind: "number" | "fraction" | "remainder" | "choice";
+  kind:
+    | "number"
+    | "fraction"
+    | "remainder"
+    | "choice"
+    | "expression"
+    | "coordinate"
+    | "inequality"
+    | "solution_set";
   value: string;
   numerator?: number;
   denominator?: number;
@@ -352,6 +457,19 @@ export interface CanonicalAnswer {
   unit?: string;
   min_acceptable?: number;
   max_acceptable?: number;
+  tolerance?: number;
+  format_hint?: "standard" | "percent" | "scientific";
+  percent_mode?: "literal" | "decimal_equiv";
+  variables?: string[];
+  require_simplified?: boolean;
+  require_factored?: boolean;
+  domain_constraints?: Array<{ var: string; min: number; max: number; exclude?: number[] }>;
+  coords?: number[];
+  variable?: string;
+  lower?: { value: number; inclusive: boolean } | null;
+  upper?: { value: number; inclusive: boolean } | null;
+  solutions?: number[];
+  special_set?: "empty" | "all_reals";
 }
 
 export interface GeneratorOutput {
@@ -386,6 +504,10 @@ export interface TrackBCard {
   left_pole?: string;
   right_pole?: string;
   if_stretch?: string;
+  rubric_digest?: string;
+  grade_min?: number;
+  grade_max?: number;
+  rubric_profile?: "elementary" | "middle" | "high";
   source_log?: string[];
   statements?: Array<{ text: string; expected: "FACT" | "INFERENCE" | "OPINION" }>;
   steelman_choices?: string[];

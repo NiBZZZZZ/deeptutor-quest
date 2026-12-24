@@ -4,7 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AVATAR_OPTIONS, THEME_LIST, THEMES } from "@/curriculum/themes";
-import type { AgeBand, ChildProfile, ThemeId } from "@/lib/types";
+import type {
+  AgeBand,
+  ChildProfile,
+  GradeBand,
+  ThemeId,
+  TranscriptSharing,
+  UxSkin,
+} from "@/lib/types";
 import { getRankForXp } from "@/session/ranks";
 
 type DashboardTab = "pulse" | "settings";
@@ -168,6 +175,11 @@ export default function ParentDashboardPage() {
   const [editAvatar, setEditAvatar] = useState<string>(AVATAR_OPTIONS[0] ?? "🦊");
   const [editTheme, setEditTheme] = useState<ThemeId>("anime_guild");
   const [editAgeBand, setEditAgeBand] = useState<AgeBand>("7-8");
+  const [editGradeBand, setEditGradeBand] = useState<GradeBand>("g3-5");
+  const [editUxSkin, setEditUxSkin] = useState<UxSkin>("explorer");
+  const [editAutoReadAloud, setEditAutoReadAloud] = useState<boolean>(false);
+  const [editTranscriptSharing, setEditTranscriptSharing] =
+    useState<TranscriptSharing>("full");
   const [editMsg, setEditMsg] = useState<string | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [approvingMissionId, setApprovingMissionId] = useState<string | null>(null);
@@ -211,6 +223,10 @@ export default function ParentDashboardPage() {
         setEditAvatar(profile.avatar);
         setEditTheme(profile.theme);
         setEditAgeBand(profile.age_band ?? "7-8");
+        setEditGradeBand(profile.grade_band ?? (profile.age_band === "9-11" ? "g3-5" : "g1-2"));
+        setEditUxSkin(profile.ux_skin ?? "explorer");
+        setEditAutoReadAloud(Boolean(profile.auto_read_aloud));
+        setEditTranscriptSharing(profile.transcript_sharing ?? "full");
       }
 
       const capsQuery = activeId ? `?child_id=${encodeURIComponent(activeId)}` : "";
@@ -371,6 +387,10 @@ export default function ParentDashboardPage() {
           avatar: editAvatar,
           theme: editTheme,
           age_band: editAgeBand,
+          grade_band: editGradeBand,
+          ux_skin: editUxSkin,
+          auto_read_aloud: editAutoReadAloud,
+          transcript_sharing: editTranscriptSharing,
         }),
       });
       const data = (await res.json()) as { child?: ChildProfile; error?: string };
@@ -378,7 +398,7 @@ export default function ParentDashboardPage() {
         setEditMsg(data.error ?? "Could not update profile.");
         return;
       }
-      setEditMsg(`Updated ${data.child.display_name}'s avatar, theme, and age band!`);
+      setEditMsg(`Updated ${data.child.display_name}'s profile settings!`);
       await loadDashboard(data.child.id);
     } finally {
       setSavingProfile(false);
@@ -691,16 +711,50 @@ export default function ParentDashboardPage() {
             </div>
           </div>
 
-          {/* Highlighted Dinner Table Prompt */}
-          <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-amber-50/60 p-5 shadow-sm">
-            <p className="text-xs font-bold uppercase tracking-widest text-indigo-700">
-              Dinner Table Prompt
-            </p>
-            <p className="mt-2 text-base font-medium leading-relaxed text-slate-900">
-              {summary?.offline_prompt ??
-                "Ask which quest looks most exciting to try next and what they want to solve first."}
-            </p>
-          </section>
+          {/* Highlighted Dinner Table Prompt (or Weekly Focus Summary for G9–12) */}
+          {activeProfile?.grade_band === "g9-12" ? (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
+                  Weekly Focus Summary
+                </p>
+                {selectedChildId && (
+                  <Link
+                    href={`/parent/report?child_id=${encodeURIComponent(selectedChildId)}`}
+                    className="text-xs font-bold text-indigo-600 hover:underline"
+                  >
+                    Export Progress Report →
+                  </Link>
+                )}
+              </div>
+              <p className="mt-2 text-sm font-medium text-slate-800">
+                {weekTurns} {weekTurns === 1 ? "problem" : "problems"} this week
+                {weekAccuracyPct !== null ? ` at ${weekAccuracyPct}% accuracy` : ""} ·{" "}
+                {masteredCount} of {totalNodes} quests mastered
+                {gapCount > 0 ? ` · ${gapCount} prerequisite gap(s) flagged.` : "."}
+              </p>
+            </section>
+          ) : (
+            <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-amber-50/60 p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-widest text-indigo-700">
+                  Dinner Table Prompt
+                </p>
+                {selectedChildId && (
+                  <Link
+                    href={`/parent/report?child_id=${encodeURIComponent(selectedChildId)}`}
+                    className="text-xs font-bold text-indigo-700 hover:underline"
+                  >
+                    Export Progress Report →
+                  </Link>
+                )}
+              </div>
+              <p className="mt-2 text-base font-medium leading-relaxed text-slate-900">
+                {summary?.offline_prompt ??
+                  "Ask which quest looks most exciting to try next and what they want to solve first."}
+              </p>
+            </section>
+          )}
 
           {/* Tricks Tamed compact badge strip */}
           {summary?.trophies_tamed && summary.trophies_tamed.length > 0 && (
@@ -721,8 +775,10 @@ export default function ParentDashboardPage() {
             </section>
           )}
 
-          {/* Stump-the-Parent interactive card */}
-          {summary?.parent_puzzles && summary.parent_puzzles.length > 0 && (
+          {/* Stump-the-Parent interactive card (hidden for G9–12) */}
+          {activeProfile?.grade_band !== "g9-12" &&
+            summary?.parent_puzzles &&
+            summary.parent_puzzles.length > 0 && (
             <section className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-5">
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-amber-800">
@@ -885,6 +941,7 @@ export default function ParentDashboardPage() {
                 )}
               </div>
 
+              {activeProfile?.grade_band !== "g9-12" && (
               <div className="space-y-2 border-t border-slate-100 pt-3">
                 <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
                   Field Missions ({pendingMissions.length})
@@ -963,6 +1020,7 @@ export default function ParentDashboardPage() {
                   </div>
                 </div>
               </div>
+              )}
             </section>
           </div>
 
@@ -1091,12 +1149,21 @@ export default function ParentDashboardPage() {
                         </div>
                       )}
                     </div>
-                    <Link
-                      href={`/parent/transcripts/${encodeURIComponent(s.id)}`}
-                      className="inline-flex min-h-11 shrink-0 items-center font-semibold text-indigo-600 hover:underline"
-                    >
-                      View transcript →
-                    </Link>
+                    {activeProfile?.transcript_sharing === "summary_only" ||
+                    activeProfile?.transcript_sharing === "opt_in" ? (
+                      <span className="inline-flex min-h-11 shrink-0 items-center rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600">
+                        {activeProfile.transcript_sharing === "summary_only"
+                          ? "Summary Only"
+                          : "Opt-In Privacy"}
+                      </span>
+                    ) : (
+                      <Link
+                        href={`/parent/transcripts/${encodeURIComponent(s.id)}`}
+                        className="inline-flex min-h-11 shrink-0 items-center font-semibold text-indigo-600 hover:underline"
+                      >
+                        View transcript →
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -1196,20 +1263,101 @@ export default function ParentDashboardPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <span className="text-xs font-semibold text-slate-700">Age Band</span>
+                    <span className="text-xs font-semibold text-slate-700">Grade Band</span>
                     <div className="flex flex-wrap gap-2">
-                      {(["7-8", "9-11"] as const).map((band) => (
+                      {(
+                        [
+                          { id: "g1-2", label: "G1–2" },
+                          { id: "g3-5", label: "G3–5" },
+                          { id: "g6-8", label: "G6–8" },
+                          { id: "g9-12", label: "G9–12" },
+                        ] as const
+                      ).map((band) => (
                         <button
-                          key={band}
+                          key={band.id}
                           type="button"
-                          onClick={() => setEditAgeBand(band)}
+                          onClick={() => setEditGradeBand(band.id)}
                           className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
-                            editAgeBand === band
+                            editGradeBand === band.id
                               ? "border-indigo-600 bg-indigo-600 text-white"
                               : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                           }`}
                         >
-                          Ages {band}
+                          {band.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-slate-700">Experience Skin</span>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { id: "early_reader", label: "Early Reader" },
+                          { id: "explorer", label: "Explorer" },
+                          { id: "studio", label: "Studio Lab" },
+                        ] as const
+                      ).map((skin) => (
+                        <button
+                          key={skin.id}
+                          type="button"
+                          onClick={() => setEditUxSkin(skin.id)}
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                            editUxSkin === skin.id
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {skin.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                    <div>
+                      <p className="text-xs font-bold text-slate-800">Auto Read-Aloud</p>
+                      <p className="text-[11px] text-slate-500">
+                        Automatically read prompts aloud for emerging readers.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={editAutoReadAloud}
+                      onClick={() => setEditAutoReadAloud((v) => !v)}
+                      className={`min-h-11 rounded-full border px-4 text-xs font-bold transition ${
+                        editAutoReadAloud
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : "border-slate-300 bg-white text-slate-700"
+                      }`}
+                    >
+                      {editAutoReadAloud ? "On" : "Off"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-slate-700">Transcript Privacy</span>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { id: "full", label: "Full" },
+                          { id: "summary_only", label: "Summary Only" },
+                          { id: "opt_in", label: "Opt-In" },
+                        ] as const
+                      ).map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => setEditTranscriptSharing(mode.id)}
+                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                            editTranscriptSharing === mode.id
+                              ? "border-indigo-600 bg-indigo-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {mode.label}
                         </button>
                       ))}
                     </div>

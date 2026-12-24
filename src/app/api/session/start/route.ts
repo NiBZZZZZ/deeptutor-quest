@@ -3,14 +3,12 @@ import { requirePairedChild } from "@/admin/auth";
 import { checkDailyTimeCap } from "@/admin/caps";
 import { getPool } from "@/lib/db";
 import { getDefaultNodeProgress, getDevStore, isDevMemoryMode, serializeQuestMap } from "@/lib/dev-store";
-import { loadChildProgressMap } from "@/lib/progress-db";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import type { SkillNode } from "@/lib/types";
+import { getChildProfile, loadChildProgressMap } from "@/lib/progress-db";
+import { getAllSkillNodes } from "@/curriculum/registry";
+import type { GradeBand } from "@/lib/types";
 import { pickNextRecommendedNode } from "@/session/conductor";
 import { buildQuestMapView } from "@/session/quest-map";
 import { computeArcPhase } from "@/session/state-machine";
-
-const NODES = skillGraphData as SkillNode[];
 
 function getLocalDateString(tz: string): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -25,6 +23,8 @@ export async function POST() {
   try {
     const { childId } = await requirePairedChild();
     const maxMinutes = Number(process.env.DAILY_MAX_MINUTES ?? 25);
+
+    const NODES = getAllSkillNodes();
 
     if (isDevMemoryMode()) {
       const store = getDevStore();
@@ -80,8 +80,12 @@ export async function POST() {
       [childId],
     );
 
-    const progressMap = await loadChildProgressMap(pool, childId);
-    const questMap = buildQuestMapView(NODES, progressMap);
+    const [progressMap, childProfile] = await Promise.all([
+      loadChildProgressMap(pool, childId),
+      getChildProfile(pool, childId),
+    ]);
+    const learnerBand: GradeBand | undefined = childProfile?.grade_band;
+    const questMap = buildQuestMapView(NODES, progressMap, new Date(), learnerBand);
 
     if (existing.rowCount && existing.rowCount > 0) {
       const row = existing.rows[0];
@@ -90,6 +94,7 @@ export async function POST() {
         arcPhase,
         nodes: NODES,
         progressMap,
+        learnerBand,
       });
       return NextResponse.json({
         session_id: row.id,
@@ -115,6 +120,7 @@ export async function POST() {
       arcPhase: "warmup",
       nodes: NODES,
       progressMap,
+      learnerBand,
     });
 
     return NextResponse.json({

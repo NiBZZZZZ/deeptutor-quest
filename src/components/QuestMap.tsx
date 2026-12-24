@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { GradeBand, UxSkin } from "@/lib/types";
 import type { QuestMapNodeView } from "@/session/quest-map";
 
 type DomainFilter =
@@ -11,23 +12,16 @@ type DomainFilter =
   | "science_eng"
   | "real_world_ai";
 
-const REAL_WORLD_IDS = new Set([
-  "rw-unit-price-traps",
-  "math-chart-detective",
-  "rw-compound-opportunity",
-  "ai-hallucination-hunter",
-  "ai-feed-scam-radar",
-  "ai-feed-sim",
-  "dm-expected-value",
-  "dm-critical-path",
-  "dm-trust-arena",
-  "eng-bottleneck-systems",
-  "eng-constraint-forge",
-  "eng-coding-loops-sensors",
-  "eng-logic-gates",
-  "eng-binary-beacons",
-  "sci-variable-lab",
-  "math-fermi-estimation",
+const REAL_WORLD_TAGS = new Set([
+  "real_world",
+  "real-world",
+  "ai",
+  "ai_literacy",
+  "decision_making",
+  "systems",
+  "media_literacy",
+  "financial",
+  "finance",
 ]);
 
 const FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [
@@ -39,6 +33,15 @@ const FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [
   { id: "real_world_ai", label: "Real-World & AI" },
 ];
 
+const STUDIO_FILTER_TABS: Array<{ id: DomainFilter; label: string }> = [
+  { id: "all", label: "All Domains" },
+  { id: "math", label: "Math" },
+  { id: "logic", label: "Logic" },
+  { id: "reading_rhetoric", label: "Reading & Rhetoric" },
+  { id: "science_eng", label: "Science & Eng" },
+  { id: "real_world_ai", label: "Applied & AI" },
+];
+
 const DOMAIN_BADGE_STYLES: Record<string, string> = {
   math: "bg-indigo-100 text-indigo-700",
   logic: "bg-sky-100 text-sky-700",
@@ -48,9 +51,22 @@ const DOMAIN_BADGE_STYLES: Record<string, string> = {
   engineering: "bg-orange-100 text-orange-800",
 };
 
+function isRealWorldNode(node: QuestMapNodeView): boolean {
+  const tags = (node as QuestMapNodeView & { tags?: string[] }).tags;
+  if (Array.isArray(tags) && tags.some((t) => REAL_WORLD_TAGS.has(t.toLowerCase()))) {
+    return true;
+  }
+  return (
+    node.id.startsWith("rw-") ||
+    node.id.startsWith("ai-") ||
+    node.id.startsWith("dm-") ||
+    node.id.startsWith("eng-")
+  );
+}
+
 function matchesFilter(node: QuestMapNodeView, filter: DomainFilter): boolean {
   if (filter === "all") return true;
-  if (filter === "real_world_ai") return REAL_WORLD_IDS.has(node.id);
+  if (filter === "real_world_ai") return isRealWorldNode(node);
   if (filter === "math") return node.domain_tag === "math";
   if (filter === "logic") return node.domain_tag === "logic";
   if (filter === "reading_rhetoric") {
@@ -63,17 +79,189 @@ export function QuestMap({
   nodes,
   activeNodeId,
   recommendedNodeId,
+  gradeBand,
+  uxSkin = "explorer",
   onSelectNode,
 }: {
   nodes: QuestMapNodeView[];
   activeNodeId: string | null;
   recommendedNodeId?: string | null;
+  gradeBand?: GradeBand;
+  uxSkin?: UxSkin;
   onSelectNode: (nodeId: string, mode?: "boss" | "recharge" | "frontier") => void;
 }) {
   const [filter, setFilter] = useState<DomainFilter>("all");
   const visibleNodes = nodes.filter((n) => matchesFilter(n, filter));
   const masteredCount = nodes.filter((n) => n.status === "mastered").length;
   const rechargeCount = nodes.filter((n) => n.reviewDue).length;
+
+  if (uxSkin === "studio") {
+    const domains = [
+      { key: "math", label: "Math" },
+      { key: "logic", label: "Logic" },
+      { key: "reading", label: "Reading" },
+      { key: "rhetoric", label: "Rhetoric" },
+      { key: "science", label: "Science" },
+      { key: "engineering", label: "Engineering" },
+    ] as const;
+
+    const domainBars = domains
+      .map((d) => {
+        const group = nodes.filter((n) => n.domain_tag === d.key);
+        const done = group.filter((n) => n.status === "mastered").length;
+        const pct = group.length > 0 ? Math.round((done / group.length) * 100) : 0;
+        return { ...d, total: group.length, done, pct };
+      })
+      .filter((d) => d.total > 0);
+
+    return (
+      <div className="space-y-4 rounded-xl border border-slate-300 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-800">
+              Skill Graph
+            </h2>
+            {gradeBand && (
+              <span className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-600">
+                {gradeBand.replace("g", "G")}
+              </span>
+            )}
+            <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-slate-700">
+              {masteredCount} / {nodes.length} Mastered
+            </span>
+            {rechargeCount > 0 && (
+              <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-900">
+                {rechargeCount} Review Due
+              </span>
+            )}
+          </div>
+          <span className="text-xs text-slate-500">
+            3 consecutive correct + Mastery Check to complete
+          </span>
+        </div>
+
+        {domainBars.length > 0 && (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+            {domainBars.map((bar) => (
+              <div
+                key={bar.key}
+                className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                  <span>{bar.label}</span>
+                  <span className="tabular-nums text-slate-500">
+                    {bar.done}/{bar.total}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full rounded-full bg-slate-900 transition-all"
+                    style={{ width: `${bar.pct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-1.5">
+          {STUDIO_FILTER_TABS.map((tab) => {
+            const isActive = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                  isActive
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {visibleNodes.map((node) => {
+            const locked = node.status === "locked";
+            const active = node.id === activeNodeId;
+            const isRecommended = node.id === recommendedNodeId && !locked;
+            const mode: "boss" | "recharge" | "frontier" = node.bossReady
+              ? "boss"
+              : node.reviewDue
+                ? "recharge"
+                : "frontier";
+
+            return (
+              <button
+                key={node.id}
+                type="button"
+                disabled={locked}
+                onClick={() => onSelectNode(node.id, mode)}
+                className={`min-h-11 rounded-lg border p-3 text-left transition ${
+                  locked
+                    ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
+                    : active
+                      ? "border-slate-900 bg-slate-100 text-slate-950"
+                      : node.bossReady || node.reviewDue
+                        ? "border-amber-400 bg-amber-50/70 text-slate-950 hover:border-amber-500"
+                        : "border-slate-200 bg-white text-slate-900 hover:border-slate-400"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {node.domain_tag}
+                  </span>
+                  {node.bossReady && !node.gapFlag && (
+                    <span className="rounded border border-slate-900 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      Mastery Check
+                    </span>
+                  )}
+                  {node.reviewDue && !node.bossReady && (
+                    <span className="rounded border border-amber-400 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                      Review Due
+                    </span>
+                  )}
+                  {node.gapFlag && !locked && (
+                    <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Needs Review
+                    </span>
+                  )}
+                  {node.status === "mastered" && !node.bossReady && !node.reviewDue && (
+                    <span className="rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Mastered
+                    </span>
+                  )}
+                  {isRecommended && !node.bossReady && !node.reviewDue && node.status !== "mastered" && (
+                    <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                      Next Up
+                    </span>
+                  )}
+                  {!locked &&
+                    node.status !== "mastered" &&
+                    !node.bossReady &&
+                    node.streak > 0 && (
+                      <span className="text-[11px] font-semibold tabular-nums text-slate-600">
+                        {Math.min(3, node.streak)}/3
+                      </span>
+                    )}
+                </div>
+                <p className="mt-1 text-sm font-semibold">{node.title}</p>
+                {locked && node.unlockRequirement && (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {node.unlockRequirement}
+                  </p>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -134,7 +322,7 @@ export function QuestMap({
               type="button"
               disabled={locked}
               onClick={() => onSelectNode(node.id, mode)}
-              className={`rounded-xl border p-3 text-left transition ${
+              className={`min-h-11 rounded-xl border p-3 text-left transition ${
                 locked
                   ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
                   : node.bossReady || node.reviewDue

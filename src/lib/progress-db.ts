@@ -1,6 +1,17 @@
 import type { Pool } from "pg";
 import { hashPin } from "@/admin/auth";
-import type { AgeBand, ChildProfile, SkillStatus, ThemeId } from "@/lib/types";
+import {
+  ageBandToGradeBand,
+  gradeBandToDefaultSkin,
+  gradeBandToLegacyAgeBand,
+  type AgeBand,
+  type ChildProfile,
+  type GradeBand,
+  type SkillStatus,
+  type ThemeId,
+  type TranscriptSharing,
+  type UxSkin,
+} from "@/lib/types";
 import type { NodeProgressState } from "@/session/state-machine";
 
 const VALID_THEMES = new Set<ThemeId>([
@@ -8,6 +19,16 @@ const VALID_THEMES = new Set<ThemeId>([
   "space_mechs",
   "animal_rescue",
   "sports",
+  "studio_slate",
+  "studio_paper",
+]);
+
+const VALID_GRADE_BANDS = new Set<GradeBand>(["g1-2", "g3-5", "g6-8", "g9-12"]);
+const VALID_UX_SKINS = new Set<UxSkin>(["early_reader", "explorer", "studio"]);
+const VALID_TRANSCRIPT_SHARING = new Set<TranscriptSharing>([
+  "full",
+  "summary_only",
+  "opt_in",
 ]);
 
 export interface ChildProfileRow {
@@ -18,6 +39,11 @@ export interface ChildProfileRow {
   xp: number | null;
   placement_completed_at: string | Date | null;
   age_band?: string | null;
+  grade_band?: string | null;
+  grade_level?: number | null;
+  ux_skin?: string | null;
+  auto_read_aloud?: boolean | null;
+  transcript_sharing?: string | null;
 }
 
 export interface OfflineMissionRow {
@@ -57,7 +83,27 @@ export function mapRowToChildProfile(row: ChildProfileRow): ChildProfile {
     row.theme && VALID_THEMES.has(row.theme as ThemeId)
       ? (row.theme as ThemeId)
       : "anime_guild";
-  const age_band: AgeBand = row.age_band === "9-11" ? "9-11" : "7-8";
+  const legacyAgeBand: AgeBand = row.age_band === "9-11" ? "9-11" : "7-8";
+  const grade_band: GradeBand =
+    row.grade_band && VALID_GRADE_BANDS.has(row.grade_band as GradeBand)
+      ? (row.grade_band as GradeBand)
+      : ageBandToGradeBand(legacyAgeBand);
+  const age_band: AgeBand = row.grade_band
+    ? gradeBandToLegacyAgeBand(grade_band)
+    : legacyAgeBand;
+  const ux_skin: UxSkin =
+    row.ux_skin && VALID_UX_SKINS.has(row.ux_skin as UxSkin)
+      ? (row.ux_skin as UxSkin)
+      : gradeBandToDefaultSkin(grade_band);
+  const transcript_sharing: TranscriptSharing =
+    row.transcript_sharing &&
+    VALID_TRANSCRIPT_SHARING.has(row.transcript_sharing as TranscriptSharing)
+      ? (row.transcript_sharing as TranscriptSharing)
+      : "full";
+  const auto_read_aloud =
+    typeof row.auto_read_aloud === "boolean"
+      ? row.auto_read_aloud
+      : grade_band === "g1-2";
   return {
     id: row.id,
     display_name: row.display_name || "Explorer",
@@ -66,13 +112,19 @@ export function mapRowToChildProfile(row: ChildProfileRow): ChildProfile {
     xp: typeof row.xp === "number" ? row.xp : 0,
     placement_completed: Boolean(row.placement_completed_at),
     age_band,
+    grade_band,
+    grade_level: typeof row.grade_level === "number" ? row.grade_level : null,
+    ux_skin,
+    auto_read_aloud,
+    transcript_sharing,
   };
 }
 
 export async function listChildProfiles(pool: Pool): Promise<ChildProfile[]> {
   await getOrCreateChildUser(pool);
   const res = await pool.query<ChildProfileRow>(
-    `SELECT id, display_name, avatar, theme, xp, placement_completed_at, age_band
+    `SELECT id, display_name, avatar, theme, xp, placement_completed_at, age_band,
+            grade_band, grade_level, ux_skin, auto_read_aloud, transcript_sharing
      FROM users
      WHERE role = 'child'
      ORDER BY created_at ASC`,
@@ -85,7 +137,8 @@ export async function getChildProfile(
   childId: string,
 ): Promise<ChildProfile | null> {
   const res = await pool.query<ChildProfileRow>(
-    `SELECT id, display_name, avatar, theme, xp, placement_completed_at, age_band
+    `SELECT id, display_name, avatar, theme, xp, placement_completed_at, age_band,
+            grade_band, grade_level, ux_skin, auto_read_aloud, transcript_sharing
      FROM users
      WHERE id = $1 AND role = 'child'
      LIMIT 1`,
@@ -576,6 +629,159 @@ export async function recordGauntletRun(
     [childId, domains, score, xpAwarded],
   );
   return res.rows[0];
+}
+
+export interface ChildProgressReport {
+  days: number;
+  active_study_minutes: number;
+  mastery_summary: {
+    mastered: number;
+    practicing: number;
+    attempted: number;
+    gap_flagged: number;
+  };
+  solo_accuracy: { correct: number; total: number; rate: number };
+  assisted_accuracy: { correct: number; total: number; rate: number };
+  resolved_error_codes: Array<{ error_code: string; count: number }>;
+  top_track_b_responses: Array<{
+    node_id: string;
+    content: string;
+    created_at: string;
+  }>;
+}
+
+export async function getChildProgressReport(
+  pool: Pool,
+  childId: string,
+  days = 14,
+): Promise<ChildProgressReport> {
+  const safeDays = Math.max(1, Math.min(90, Math.floor(days)));
+
+  const [progressRes, minutesRes, turnsRes, errorsRes, trackBRes] =
+    await Promise.all([
+      pool.query<{ status: SkillStatus; gap_flag: boolean; count: string }>(
+        `SELECT status, gap_flag, COUNT(*)::text AS count
+         FROM (
+           SELECT DISTINCT ON (node_id) node_id, status, gap_flag
+           FROM mastery_evidence
+           WHERE child_id = $1
+           ORDER BY node_id, created_at DESC, id DESC
+         ) latest
+         GROUP BY status, gap_flag`,
+        [childId],
+      ),
+      pool.query<{ total_seconds: string }>(
+        `SELECT COALESCE(SUM(active_seconds), 0)::text AS total_seconds
+         FROM sessions
+         WHERE child_id = $1
+           AND started_at >= now() - make_interval(days => $2)`,
+        [childId, safeDays],
+      ),
+      pool.query<{
+        assisted: boolean;
+        correct: boolean;
+        count: string;
+      }>(
+        `SELECT
+           (COALESCE((t.response_cache->>'hint_count')::int, 0) > 0) AS assisted,
+           (t.response_cache->>'correct' = 'true') AS correct,
+           COUNT(*)::text AS count
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1
+           AND t.created_at >= now() - make_interval(days => $2)
+           AND t.response_cache->>'correct' IN ('true', 'false')
+           AND COALESCE(t.response_cache->>'counts_for_accuracy', 'true') = 'true'
+         GROUP BY assisted, correct`,
+        [childId, safeDays],
+      ),
+      pool.query<{ error_code: string; count: string }>(
+        `SELECT t.error_code, COUNT(*)::text AS count
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1
+           AND t.created_at >= now() - make_interval(days => $2)
+           AND t.error_code IS NOT NULL
+         GROUP BY t.error_code
+         ORDER BY COUNT(*) DESC
+         LIMIT 8`,
+        [childId, safeDays],
+      ),
+      pool.query<{ node_id: string; content: string; created_at: Date | string }>(
+        `SELECT t.node_id, t.content, t.created_at
+         FROM transcript_turns t
+         JOIN sessions s ON s.id = t.session_id
+         WHERE s.child_id = $1
+           AND t.created_at >= now() - make_interval(days => $2)
+           AND t.response_cache->>'evaluator_tag' = 'rubric'
+           AND t.response_cache->>'correct' = 'true'
+           AND char_length(t.content) > 20
+         ORDER BY t.created_at DESC
+         LIMIT 5`,
+        [childId, safeDays],
+      ),
+    ]);
+
+  const mastery_summary = {
+    mastered: 0,
+    practicing: 0,
+    attempted: 0,
+    gap_flagged: 0,
+  };
+  for (const row of progressRes.rows) {
+    const count = Number(row.count ?? 0);
+    if (row.status === "mastered") mastery_summary.mastered += count;
+    else if (row.status === "practicing") mastery_summary.practicing += count;
+    else mastery_summary.attempted += count;
+    if (row.gap_flag) mastery_summary.gap_flagged += count;
+  }
+
+  let soloCorrect = 0;
+  let soloTotal = 0;
+  let assistedCorrect = 0;
+  let assistedTotal = 0;
+  for (const row of turnsRes.rows) {
+    const count = Number(row.count ?? 0);
+    if (row.assisted) {
+      assistedTotal += count;
+      if (row.correct) assistedCorrect += count;
+    } else {
+      soloTotal += count;
+      if (row.correct) soloCorrect += count;
+    }
+  }
+
+  const totalSeconds = Number(minutesRes.rows[0]?.total_seconds ?? 0);
+  return {
+    days: safeDays,
+    active_study_minutes: Math.round(totalSeconds / 60),
+    mastery_summary,
+    solo_accuracy: {
+      correct: soloCorrect,
+      total: soloTotal,
+      rate: soloTotal > 0 ? Math.round((soloCorrect / soloTotal) * 100) : 0,
+    },
+    assisted_accuracy: {
+      correct: assistedCorrect,
+      total: assistedTotal,
+      rate:
+        assistedTotal > 0
+          ? Math.round((assistedCorrect / assistedTotal) * 100)
+          : 0,
+    },
+    resolved_error_codes: errorsRes.rows.map((r) => ({
+      error_code: r.error_code,
+      count: Number(r.count ?? 0),
+    })),
+    top_track_b_responses: trackBRes.rows.map((r) => ({
+      node_id: r.node_id,
+      content: r.content,
+      created_at:
+        r.created_at instanceof Date
+          ? r.created_at.toISOString()
+          : String(r.created_at),
+    })),
+  };
 }
 
 export async function loadRecentTurnsForTrophies(

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
+import { getAllSkillNodes } from "../src/curriculum/registry";
 
 async function main() {
   if (!process.env.DATABASE_URL) {
@@ -80,52 +81,45 @@ async function main() {
       }
     }
 
-    const skillGraphPath = path.resolve(process.cwd(), "src/curriculum/skill-graph.json");
-    if (fs.existsSync(skillGraphPath)) {
-      const nodes = JSON.parse(fs.readFileSync(skillGraphPath, "utf8")) as Array<{
-        id: string;
-        domain_tag: string;
-        track: string;
-        rung: number;
-        prerequisite_ids: string[];
-        difficulty_band: number;
-        evaluator_type: string;
-        min_operand: number | null;
-        max_operand: number | null;
-        vocab_hints: string[];
-      }>;
-      for (const n of nodes) {
-        await client.query(
-          `INSERT INTO skill_nodes (
-            id, domain_tag, track, rung, prerequisite_ids,
-            difficulty_band, evaluator_type, min_operand, max_operand, vocab_hints
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-          ON CONFLICT (id) DO UPDATE SET
-            domain_tag = EXCLUDED.domain_tag,
-            track = EXCLUDED.track,
-            rung = EXCLUDED.rung,
-            prerequisite_ids = EXCLUDED.prerequisite_ids,
-            difficulty_band = EXCLUDED.difficulty_band,
-            evaluator_type = EXCLUDED.evaluator_type,
-            min_operand = EXCLUDED.min_operand,
-            max_operand = EXCLUDED.max_operand,
-            vocab_hints = EXCLUDED.vocab_hints`,
-          [
-            n.id,
-            n.domain_tag,
-            n.track,
-            n.rung,
-            n.prerequisite_ids,
-            n.difficulty_band,
-            n.evaluator_type,
-            n.min_operand,
-            n.max_operand,
-            n.vocab_hints,
-          ],
-        );
-      }
-      console.log(`Synced ${nodes.length} skill_nodes.`);
+    const nodes = getAllSkillNodes();
+    for (const n of nodes) {
+      await client.query(
+        `INSERT INTO skill_nodes (
+          id, domain_tag, track, rung, prerequisite_ids,
+          difficulty_band, evaluator_type, min_operand, max_operand, vocab_hints,
+          pack_id, grade_min, grade_max
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        ON CONFLICT (id) DO UPDATE SET
+          domain_tag = EXCLUDED.domain_tag,
+          track = EXCLUDED.track,
+          rung = EXCLUDED.rung,
+          prerequisite_ids = EXCLUDED.prerequisite_ids,
+          difficulty_band = EXCLUDED.difficulty_band,
+          evaluator_type = EXCLUDED.evaluator_type,
+          min_operand = EXCLUDED.min_operand,
+          max_operand = EXCLUDED.max_operand,
+          vocab_hints = EXCLUDED.vocab_hints,
+          pack_id = EXCLUDED.pack_id,
+          grade_min = EXCLUDED.grade_min,
+          grade_max = EXCLUDED.grade_max`,
+        [
+          n.id,
+          n.domain_tag,
+          n.track,
+          n.rung,
+          n.prerequisite_ids,
+          n.difficulty_band,
+          n.evaluator_type,
+          n.min_operand,
+          n.max_operand,
+          n.vocab_hints,
+          n.pack_id ?? "core",
+          n.grade_min ?? 1,
+          n.grade_max ?? 12,
+        ],
+      );
     }
+    console.log(`Synced ${nodes.length} skill_nodes.`);
   } finally {
     client.release();
     await pool.end();

@@ -1,35 +1,91 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePairedChild } from "@/admin/auth";
-import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
-import { MATH_GENERATORS } from "@/curriculum/generators/math";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import { getTrackBCard } from "@/curriculum/track-b-cards";
+import {
+  getAllSkillNodes,
+  getTrackAGenerator,
+  getTrackBCardFromRegistry,
+} from "@/curriculum/registry";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import { getPool } from "@/lib/db";
 import { isDevMemoryMode } from "@/lib/dev-store";
 import {
   addChildXp,
+  getChildProfile,
   loadChildProgressMap,
   saveNodeProgress,
 } from "@/lib/progress-db";
-import type { SkillNode } from "@/lib/types";
+import { gradeBandRange, type GradeBand, type SkillNode } from "@/lib/types";
 import { buildQuestMapView } from "@/session/quest-map";
 
-const NODES = skillGraphData as SkillNode[];
 const XP_PLACEMENT = 20;
+const VALID_GRADE_BANDS = new Set<GradeBand>(["g1-2", "g3-5", "g6-8", "g9-12"]);
 
-const PLACEMENT_ITEMS: ReadonlyArray<{ node_id: string; card_seed: string }> = [
-  { node_id: "math-add-sub-bar", card_seed: "placement:math-add-sub-bar:v1" },
-  { node_id: "math-number-line-jumps", card_seed: "placement:math-number-line-jumps:v1" },
-  { node_id: "math-fractions-equiv", card_seed: "placement:math-fractions-equiv:v1" },
-  { node_id: "logic-grid-2x2", card_seed: "placement:logic-grid-2x2:v1" },
-  { node_id: "read-evidence-tap", card_seed: "tb-r1-bridge" },
-  { node_id: "math-balance-scale", card_seed: "placement:math-balance-scale:v1" },
-];
+function parseGradeBand(raw: string | null): GradeBand | null {
+  if (raw && VALID_GRADE_BANDS.has(raw as GradeBand)) {
+    return raw as GradeBand;
+  }
+  return null;
+}
+
+function selectPlacementNodes(nodes: SkillNode[], band: GradeBand): SkillNode[] {
+  const [bandMin, bandMax] = gradeBandRange(band);
+
+  // Prefer nodes explicitly marked as placement_anchor within the learner's band
+  const inBandAnchors = nodes.filter(
+    (n) =>
+      n.placement_anchor &&
+      (n.grade_min ?? 1) <= bandMax &&
+      (n.grade_max ?? 5) >= bandMin,
+  );
+  if (inBandAnchors.length >= 5) {
+    return [...inBandAnchors]
+      .sort((a, b) => a.difficulty_band - b.difficulty_band)
+      .slice(0, 5);
+  }
+
+  // Otherwise gather in-band nodes across strands (Track A quant/reasoning + Track B literacy)
+  const inBand = nodes.filter(
+    (n) => (n.grade_min ?? 1) <= bandMax && (n.grade_max ?? 5) >= bandMin,
+  );
+  const pool = inBand.length >= 5 ? inBand : nodes;
+
+  const chosen: SkillNode[] = [];
+  const chosenIds = new Set<string>();
+  const addNode = (node: SkillNode | undefined) => {
+    if (node && !chosenIds.has(node.id) && chosen.length < 5) {
+      chosen.push(node);
+      chosenIds.add(node.id);
+    }
+  };
+
+  for (const anchor of inBandAnchors) addNode(anchor);
+
+  const trackA = [...pool]
+    .filter((n) => n.track === "A" && Boolean(getTrackAGenerator(n.id)))
+    .sort((a, b) => a.difficulty_band - b.difficulty_band);
+  const trackB = [...pool]
+    .filter((n) => n.track === "B")
+    .sort((a, b) => a.difficulty_band - b.difficulty_band);
+
+  // Spread picks across low/mid/high difficulty within the band
+  if (trackA.length > 0) addNode(trackA[0]);
+  if (trackA.length > 2) addNode(trackA[Math.floor(trackA.length / 2)]);
+  if (trackB.length > 0) addNode(trackB[0]);
+  if (trackA.length > 1) addNode(trackA[trackA.length - 1]);
+  for (const n of trackA) addNode(n);
+  for (const n of trackB) addNode(n);
+
+  return chosen.sort((a, b) => a.difficulty_band - b.difficulty_band).slice(0, 5);
+}
+
+function defaultCardSeed(node: SkillNode, band: GradeBand): string {
+  return `placement:${band}:${node.id}:v1`;
+}
 
 const PlacementSubmitSchema = z.object({
   skip: z.boolean().optional(),
+  band: z.enum(["g1-2", "g3-5", "g6-8", "g9-12"]).optional(),
   answers: z
     .array(
       z.object({
@@ -38,22 +94,33 @@ const PlacementSubmitSchema = z.object({
         answer: z.string().max(500),
       }),
     )
-    .max(6)
+    .max(10)
     .optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    await requirePairedChild();
+    const { childId } = await requirePairedChild();
+    const queryBand = parseGradeBand(req.nextUrl.searchParams.get("band"));
 
-    const cards = PLACEMENT_ITEMS.map(({ node_id, card_seed }) => {
-      const node = NODES.find((n) => n.id === node_id);
-      if (!node) {
-        throw new Error(`Missing placement node: ${node_id}`);
-      }
+    let learnerBand: GradeBand = queryBand ?? "g3-5";
+    if (!queryBand && !isDevMemoryMode()) {
+      const pool = getPool();
+      const child = await getChildProfile(pool, childId);
+      if (child?.grade_band) learnerBand = child.grade_band;
+    }
+
+    const nodes = getAllSkillNodes();
+    const placementNodes = selectPlacementNodes(nodes, learnerBand);
+
+    const cards = placementNodes.map((node) => {
+      const card_seed = defaultCardSeed(node, learnerBand);
 
       if (node.track === "A") {
-        const gen = MATH_GENERATORS[node_id] ?? LOGIC_GENERATORS[node_id];
+        const gen = getTrackAGenerator(node.id);
+        if (!gen) {
+          throw new Error(`Missing placement generator for node: ${node.id}`);
+        }
         const generated = gen(card_seed);
         return {
           node_id: node.id,
@@ -66,7 +133,10 @@ export async function GET() {
         };
       }
 
-      const card = getTrackBCard(node_id, card_seed);
+      const card = getTrackBCardFromRegistry(node.id, card_seed);
+      if (!card) {
+        throw new Error(`Missing placement Track B card: ${node.id}`);
+      }
       const publicCard = {
         node_id: card.node_id,
         card_seed: card.card_seed,
@@ -88,10 +158,12 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ cards });
+    return NextResponse.json({ band: learnerBand, cards });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";
-    if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (msg === "UNAUTHORIZED") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
@@ -108,11 +180,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const nodes = getAllSkillNodes();
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+
     if (isDevMemoryMode()) {
       return NextResponse.json({
         skipped: Boolean(parsed.data.skip),
         score: 0,
-        total: PLACEMENT_ITEMS.length,
+        total: parsed.data.answers?.length ?? 0,
         mastered_nodes: [],
         unlocked_nodes: [],
         xp: XP_PLACEMENT,
@@ -120,6 +195,9 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = getPool();
+    const child = await getChildProfile(pool, childId);
+    const learnerBand: GradeBand =
+      parsed.data.band ?? child?.grade_band ?? "g3-5";
 
     if (parsed.data.skip) {
       await pool.query(
@@ -127,171 +205,128 @@ export async function POST(req: NextRequest) {
         [childId],
       );
       const progressMap = await loadChildProgressMap(pool, childId);
-      const questMap = buildQuestMapView(NODES, progressMap);
+      const questMap = buildQuestMapView(nodes, progressMap, new Date(), learnerBand);
       return NextResponse.json({ skipped: true, quest_map: questMap });
     }
 
-    const answersByNode = new Map(
-      (parsed.data.answers ?? []).map((entry) => [entry.node_id, entry]),
-    );
-
+    const answers = parsed.data.answers ?? [];
     const correctNodes = new Set<string>();
-    for (const item of PLACEMENT_ITEMS) {
-      const submitted = answersByNode.get(item.node_id);
-      if (!submitted || submitted.card_seed !== item.card_seed) continue;
+    let placedLevel = 0;
 
-      const node = NODES.find((n) => n.id === item.node_id);
+    for (const submitted of answers) {
+      const node = nodeById.get(submitted.node_id);
       if (!node) continue;
 
       if (node.track === "A") {
-        const gen = MATH_GENERATORS[item.node_id] ?? LOGIC_GENERATORS[item.node_id];
+        const gen = getTrackAGenerator(node.id);
         if (!gen) continue;
-        const generated = gen(item.card_seed);
+        const generated = gen(submitted.card_seed);
         const verdict = evaluateDeterministic({
           submitted: submitted.answer,
           canonical: generated.answer,
           staticHints: generated.static_hints,
         });
         if (verdict.correct) {
-          correctNodes.add(item.node_id);
+          correctNodes.add(node.id);
+          if (node.difficulty_band > placedLevel) {
+            placedLevel = node.difficulty_band;
+          }
         }
       } else {
-        const card = getTrackBCard(item.node_id, item.card_seed);
+        const card = getTrackBCardFromRegistry(node.id, submitted.card_seed);
+        if (!card) continue;
         const raw = submitted.answer.trim();
-        if (raw !== "" && Number(raw) === card.correct_sentence_index) {
-          correctNodes.add(item.node_id);
+        if (
+          raw !== "" &&
+          card.correct_sentence_index !== undefined &&
+          Number(raw) === card.correct_sentence_index
+        ) {
+          correctNodes.add(node.id);
+          if (node.difficulty_band > placedLevel) {
+            placedLevel = node.difficulty_band;
+          }
         }
       }
     }
 
     const prevProgressMap = await loadChildProgressMap(pool, childId);
     const prevUnlocked = new Set(
-      buildQuestMapView(NODES, prevProgressMap)
+      buildQuestMapView(nodes, prevProgressMap, new Date(), learnerBand)
         .filter((n) => n.status !== "locked")
         .map((n) => n.id),
     );
 
     const masteredNodes: string[] = [];
+    const masteredSet = new Set<string>();
+    const backPropReviewAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
-    if (
-      correctNodes.has("math-add-sub-bar") &&
-      (correctNodes.has("math-number-line-jumps") ||
-        correctNodes.has("math-fractions-equiv"))
-    ) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "math-add-sub-bar",
-        state: {
-          status: "mastered",
-          streak: 3,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-      masteredNodes.push("math-add-sub-bar");
+    // 1. Mark directly answered correct placement nodes as practicing (or mastered if below top)
+    for (const nodeId of correctNodes) {
+      const node = nodeById.get(nodeId);
+      if (!node) continue;
+      if (node.difficulty_band <= placedLevel - 1) {
+        await saveNodeProgress({
+          pool,
+          childId,
+          nodeId,
+          state: {
+            status: "mastered",
+            streak: 3,
+            consecutiveFailures: 0,
+            bossDueAt: null,
+            gapFlag: false,
+            stabilityDays: 14,
+            nextReviewAt: backPropReviewAt,
+          },
+          evaluatorTag: node.evaluator_type,
+        });
+        masteredNodes.push(nodeId);
+        masteredSet.add(nodeId);
+      } else {
+        await saveNodeProgress({
+          pool,
+          childId,
+          nodeId,
+          state: {
+            status: "practicing",
+            streak: 2,
+            consecutiveFailures: 0,
+            bossDueAt: null,
+            gapFlag: false,
+          },
+          evaluatorTag: node.evaluator_type,
+        });
+      }
     }
 
-    if (
-      correctNodes.has("math-number-line-jumps") &&
-      correctNodes.has("math-balance-scale")
-    ) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "math-number-line-jumps",
-        state: {
-          status: "mastered",
-          streak: 3,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-      masteredNodes.push("math-number-line-jumps");
-    } else if (correctNodes.has("math-number-line-jumps")) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "math-number-line-jumps",
-        state: {
-          status: "practicing",
-          streak: 2,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-    }
+    // 2. Topological back-propagation across all nodes:
+    //    any node with difficulty_band <= placedLevel - 2 is mastered with stabilityDays: 14.
+    if (placedLevel >= 3) {
+      const backPropThreshold = placedLevel - 2;
+      for (const node of nodes) {
+        if (masteredSet.has(node.id)) continue;
+        if (node.difficulty_band > backPropThreshold) continue;
+        const existing = prevProgressMap.get(node.id);
+        if (existing?.status === "mastered") continue;
 
-    if (correctNodes.has("math-fractions-equiv")) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "math-fractions-equiv",
-        state: {
-          status: "practicing",
-          streak: 2,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-    }
-
-    if (correctNodes.has("logic-grid-2x2")) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "logic-grid-2x2",
-        state: {
-          status: "mastered",
-          streak: 3,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-      masteredNodes.push("logic-grid-2x2");
-    }
-
-    if (correctNodes.has("read-evidence-tap")) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "read-evidence-tap",
-        state: {
-          status: "mastered",
-          streak: 3,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
-      masteredNodes.push("read-evidence-tap");
-    }
-
-    if (correctNodes.has("math-balance-scale")) {
-      await saveNodeProgress({
-        pool,
-        childId,
-        nodeId: "math-balance-scale",
-        state: {
-          status: "practicing",
-          streak: 2,
-          consecutiveFailures: 0,
-          bossDueAt: null,
-          gapFlag: false,
-        },
-        evaluatorTag: "deterministic",
-      });
+        await saveNodeProgress({
+          pool,
+          childId,
+          nodeId: node.id,
+          state: {
+            status: "mastered",
+            streak: 3,
+            consecutiveFailures: 0,
+            bossDueAt: null,
+            gapFlag: false,
+            stabilityDays: 14,
+            nextReviewAt: backPropReviewAt,
+          },
+          evaluatorTag: node.evaluator_type,
+        });
+        masteredNodes.push(node.id);
+        masteredSet.add(node.id);
+      }
     }
 
     const marked = await pool.query<{ xp: number }>(
@@ -314,14 +349,16 @@ export async function POST(req: NextRequest) {
     }
 
     const progressMap = await loadChildProgressMap(pool, childId);
-    const questMap = buildQuestMapView(NODES, progressMap);
+    const questMap = buildQuestMapView(nodes, progressMap, new Date(), learnerBand);
     const unlockedNodes = questMap
       .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
       .map((n) => n.id);
 
     return NextResponse.json({
+      band: learnerBand,
+      placed_level: placedLevel,
       score: correctNodes.size,
-      total: PLACEMENT_ITEMS.length,
+      total: answers.length,
       mastered_nodes: masteredNodes,
       unlocked_nodes: unlockedNodes,
       xp,
@@ -329,7 +366,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Server error";
-    if (msg === "UNAUTHORIZED") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (msg === "UNAUTHORIZED") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

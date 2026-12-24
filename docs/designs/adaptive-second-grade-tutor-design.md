@@ -1,6 +1,6 @@
 # Adaptive Multi-Device Tutoring System for a 2nd Grader
 
-*   **Author:** nibz
+*   **Author:** Community
 *   **Status:** Approved
 *   **Date:** 2026-12-21
 
@@ -251,7 +251,7 @@ After 30 calendar days with at least 12 completed V1 sessions, consider:
 
 ## Detailed Implementation Plan
 
-Greenfield Next.js 15 (App Router, TypeScript) repository inside `/Users/nibz/Desktop/deeptutor`. No application code is written during this design step.
+Greenfield Next.js 15 (App Router, TypeScript) repository. No application code is written during this design step.
 
 ### Exact Dependencies & Environment Variables
 

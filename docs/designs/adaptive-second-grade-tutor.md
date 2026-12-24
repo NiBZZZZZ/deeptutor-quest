@@ -1,6 +1,6 @@
 # Adaptive Multi-Device Tutoring System for a 2nd Grader
 
-* **Author:** nibz
+* **Author:** Community
 * **Date:** 2026-12-21
 
 ## Overview

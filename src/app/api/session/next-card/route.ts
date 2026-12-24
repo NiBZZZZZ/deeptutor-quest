@@ -1,37 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePairedChild } from "@/admin/auth";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
-import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
-import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
-import { MATH_GENERATORS } from "@/curriculum/generators/math";
-import { BEBRAS_GENERATORS } from "@/curriculum/generators/puzzles-bebras";
-import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
-import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
+import {
+  getAllSkillNodes,
+  getTrackAGenerator,
+  getTrackBCardFromRegistry,
+} from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
-import { SIMULATION_GENERATORS } from "@/curriculum/generators/simulations";
-import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
-import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
+import { TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
-import { loadChildProgressMap } from "@/lib/progress-db";
-import type { ArcPhase, ErrorCode, SkillNode, WidgetPayload } from "@/lib/types";
+import { getChildProfile, loadChildProgressMap } from "@/lib/progress-db";
+import type { ArcPhase, ErrorCode, GradeBand, SkillNode, WidgetPayload } from "@/lib/types";
 import { pickNextRecommendedNode } from "@/session/conductor";
 import { computeArcPhase } from "@/session/state-machine";
-
-const NODES = skillGraphData as SkillNode[];
-const NODE_IDS = new Set(NODES.map((n) => n.id));
-const TRACK_A_GENERATORS = {
-  ...MATH_GENERATORS,
-  ...LOGIC_GENERATORS,
-  ...REAL_WORLD_GENERATORS,
-  ...ROBOT_GENERATORS,
-  ...FORMAL_LOGIC_GENERATORS,
-  ...SYSTEMS_GENERATORS,
-  ...FERMI_GENERATORS,
-  ...BEBRAS_GENERATORS,
-  ...SIMULATION_GENERATORS,
-};
 
 function sanitizePublicWidget(widget: WidgetPayload): WidgetPayload {
   if (widget.kind === "variable_lab") {
@@ -80,6 +61,8 @@ function sanitizePublicWidget(widget: WidgetPayload): WidgetPayload {
 
 export async function GET(req: NextRequest) {
   try {
+    const NODES = getAllSkillNodes();
+    const NODE_IDS = new Set(NODES.map((n) => n.id));
     const { childId } = await requirePairedChild();
     const requestedNodeId = req.nextUrl.searchParams.get("node_id");
     const requestedCardSeed =
@@ -130,7 +113,7 @@ export async function GET(req: NextRequest) {
         });
       } else {
         const pool = getPool();
-        const [progressMap, sessionRes, recentTurnsRes] = await Promise.all([
+        const [progressMap, sessionRes, recentTurnsRes, childProfile] = await Promise.all([
           loadChildProgressMap(pool, childId),
           pool.query<{ active_seconds: number }>(
             `SELECT active_seconds
@@ -149,7 +132,9 @@ export async function GET(req: NextRequest) {
              LIMIT 24`,
             [childId],
           ),
+          getChildProfile(pool, childId),
         ]);
+        const learnerBand: GradeBand | undefined = childProfile?.grade_band;
         const recentNodeIds: string[] = [];
         for (const row of recentTurnsRes.rows) {
           if (row.node_id && !recentNodeIds.includes(row.node_id)) {
@@ -164,6 +149,7 @@ export async function GET(req: NextRequest) {
           nodes: NODES,
           progressMap,
           recentNodeIds,
+          learnerBand,
         });
       }
     }
@@ -304,7 +290,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (node.track === "A") {
-      const gen = TRACK_A_GENERATORS[node.id];
+      const gen = getTrackAGenerator(node.id);
       if (!gen) {
         return NextResponse.json({ error: "Generator not found" }, { status: 404 });
       }
@@ -321,7 +307,10 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const card = getTrackBCard(node.id, seed, prevSeed);
+    const card = getTrackBCardFromRegistry(node.id, seed, prevSeed);
+    if (!card) {
+      return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
+    }
     const {
       correct_sentence_index: _hiddenSentence,
       correct_steelman_index: _hiddenSteelman,

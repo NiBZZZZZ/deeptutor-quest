@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { CampaignBanner } from "@/components/CampaignBanner";
@@ -43,20 +44,49 @@ import {
   VariableLabWidget,
 } from "@/components/widgets/SimulationWidgets";
 import { VisualWalkthrough } from "@/components/widgets/VisualWalkthrough";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import { THEMES } from "@/curriculum/themes";
-import type {
-  ChildProfile,
-  InputMode,
-  SkillNode,
-  TrackBCard,
-  TrackBRubricResult,
-  WidgetPayload,
+import { getAllSkillNodes } from "@/curriculum/registry";
+import { SKIN_LEXICON, THEMES } from "@/curriculum/themes";
+import {
+  ageBandToGradeBand,
+  gradeBandToDefaultSkin,
+  type ChildProfile,
+  type InputMode,
+  type SkillNode,
+  type TrackBCard,
+  type TrackBRubricResult,
+  type WidgetPayload,
 } from "@/lib/types";
 import { buildQuestMapView, type QuestMapNodeView } from "@/session/quest-map";
 import { getRankForXp } from "@/session/ranks";
 
-const NODES = skillGraphData as SkillNode[];
+const TenFrameWidget = dynamic(
+  () => import("@/components/widgets/K12Widgets").then((m) => m.TenFrameWidget),
+  { ssr: false },
+);
+const CoordinatePlotterWidget = dynamic(
+  () =>
+    import("@/components/widgets/K12Widgets").then(
+      (m) => m.CoordinatePlotterWidget,
+    ),
+  { ssr: false },
+);
+const CodeTraceWidget = dynamic(
+  () => import("@/components/widgets/K12Widgets").then((m) => m.CodeTraceWidget),
+  { ssr: false },
+);
+const DataDistributionWidget = dynamic(
+  () =>
+    import("@/components/widgets/K12Widgets").then(
+      (m) => m.DataDistributionWidget,
+    ),
+  { ssr: false },
+);
+const MathKeypad = dynamic(
+  () => import("@/components/widgets/MathKeypad").then((m) => m.MathKeypad),
+  { ssr: false },
+);
+
+const NODES = getAllSkillNodes();
 const TOTAL_BOSS_SHIELDS = 3;
 
 const REFLECTION_CHIPS = [
@@ -981,6 +1011,12 @@ export default function PlayPage() {
             (activeCard.card?.card_mode === "debate_spar" && !steelmanCleared)))),
   );
   const theme = THEMES[activeChild?.theme ?? "anime_guild"] ?? THEMES.anime_guild;
+  const activeGradeBand =
+    activeChild?.grade_band ?? ageBandToGradeBand(activeChild?.age_band);
+  const uxSkin = activeChild?.ux_skin ?? gradeBandToDefaultSkin(activeGradeBand);
+  const lexicon = SKIN_LEXICON[uxSkin];
+  const autoReadAloud =
+    activeChild?.auto_read_aloud ?? uxSkin === "early_reader";
   const rank = getRankForXp(activeChild?.xp ?? 0, activeChild?.theme ?? "anime_guild");
   const hasSiblings = children.length > 1;
   const pendingMission = missions.find((m) => m.status === "pending");
@@ -1276,7 +1312,7 @@ export default function PlayPage() {
             onClick={() => setViewMode(viewMode === "map" ? "play" : "map")}
             className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-bold text-slate-800 shadow-sm hover:bg-slate-50"
           >
-            {viewMode === "map" ? "← Back to Quest" : "🗺️ Quest Map"}
+            {viewMode === "map" ? "← Back" : lexicon.mapTitle}
           </button>
           <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${theme.badgeClass}`}>
             {activeChild?.avatar ?? "🦊"} {rank.title} · {rank.xp} XP
@@ -1429,6 +1465,8 @@ export default function PlayPage() {
             nodes={mapNodes}
             activeNodeId={activeNodeId}
             recommendedNodeId={recommendedNodeId}
+            gradeBand={activeGradeBand}
+            uxSkin={uxSkin}
             onSelectNode={(nodeId, mode) => {
               void loadCard(nodeId, {
                 bossMode: mode === "boss",
@@ -1443,6 +1481,7 @@ export default function PlayPage() {
           <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             {isBossAttempt && (
               <GuardianBossBanner
+                uxSkin={uxSkin}
                 nodeTitle={
                   (bossTargetNodeId
                     ? NODES.find((n) => n.id === bossTargetNodeId)?.title
@@ -1494,6 +1533,8 @@ export default function PlayPage() {
 
               <div className="flex flex-wrap items-center gap-2">
                 <ReadAloudButton
+                  autoPlay={autoReadAloud}
+                  defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
                   text={
                     activeCard.track === "A"
                       ? (activeCard.prompt ?? "")
@@ -1698,6 +1739,42 @@ export default function PlayPage() {
                 onSelectAnswer={setAnswer}
               />
             )}
+            {activeCard.track === "A" && wKind === "ten_frame" && (
+              <TenFrameWidget
+                key={activeCard.card_seed}
+                {...(activeCard.widget as Extract<WidgetPayload, { kind: "ten_frame" }>)}
+                onSelectChoice={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "coordinate_plotter" && (
+              <CoordinatePlotterWidget
+                key={activeCard.card_seed}
+                {...(activeCard.widget as Extract<WidgetPayload, { kind: "coordinate_plotter" }>)}
+                onSelectChoice={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "code_trace_debugger" && (
+              <CodeTraceWidget
+                key={activeCard.card_seed}
+                {...(activeCard.widget as Extract<WidgetPayload, { kind: "code_trace_debugger" }>)}
+                onSelectChoice={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" && wKind === "data_distribution_lab" && (
+              <DataDistributionWidget
+                key={activeCard.card_seed}
+                {...(activeCard.widget as Extract<WidgetPayload, { kind: "data_distribution_lab" }>)}
+                onSelectChoice={setAnswer}
+              />
+            )}
+            {activeCard.track === "A" &&
+              (wKind === "coordinate_plotter" || wKind === "balance_scale") &&
+              uxSkin === "studio" && (
+                <MathKeypad
+                  value={answer}
+                  onInsert={(token) => setAnswer((prev) => prev + token)}
+                />
+              )}
 
             {/* Track B */}
             {activeCard.track === "B" && activeCard.card && (

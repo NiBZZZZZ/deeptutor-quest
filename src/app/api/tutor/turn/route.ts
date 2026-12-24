@@ -5,18 +5,13 @@ import {
   commitBucketBudget,
   reserveBucketBudget,
 } from "@/admin/caps";
-import skillGraphData from "@/curriculum/skill-graph.json";
-import { FERMI_GENERATORS } from "@/curriculum/generators/fermi";
-import { FORMAL_LOGIC_GENERATORS } from "@/curriculum/generators/formal-logic";
-import { LOGIC_GENERATORS } from "@/curriculum/generators/logic";
-import { MATH_GENERATORS } from "@/curriculum/generators/math";
-import { BEBRAS_GENERATORS } from "@/curriculum/generators/puzzles-bebras";
-import { REAL_WORLD_GENERATORS } from "@/curriculum/generators/real-world";
-import { ROBOT_GENERATORS } from "@/curriculum/generators/robot";
+import {
+  getAllSkillNodes,
+  getTrackAGenerator,
+  getTrackBCardFromRegistry,
+} from "@/curriculum/registry";
 import { generateRookieBotCard } from "@/curriculum/generators/rookie-bot";
-import { SIMULATION_GENERATORS } from "@/curriculum/generators/simulations";
-import { SYSTEMS_GENERATORS } from "@/curriculum/generators/systems";
-import { getTrackBCard, TRACK_B_CARDS } from "@/curriculum/track-b-cards";
+import { TRACK_B_CARDS } from "@/curriculum/track-b-cards";
 import { runDebateChallenger, runSocraticCoach } from "@/eval/coach";
 import { evaluateDeterministic } from "@/eval/deterministic";
 import { gradeTrackBRubric } from "@/eval/rubric";
@@ -50,6 +45,7 @@ import {
   type DiagnosticContext,
   type ErrorCode,
   type GeneratorOutput,
+  type GradeBand,
   type SkillNode,
   type TrackBCard,
   type TrackBRubricResult,
@@ -74,19 +70,6 @@ function getRubricErrorCode(result: TrackBRubricResult): ErrorCode | null {
   if (result.names_source_flaw === false) return "missing_evidence";
   return null;
 }
-
-const NODES = skillGraphData as SkillNode[];
-const TRACK_A_GENERATORS = {
-  ...MATH_GENERATORS,
-  ...LOGIC_GENERATORS,
-  ...REAL_WORLD_GENERATORS,
-  ...ROBOT_GENERATORS,
-  ...FORMAL_LOGIC_GENERATORS,
-  ...SYSTEMS_GENERATORS,
-  ...FERMI_GENERATORS,
-  ...BEBRAS_GENERATORS,
-  ...SIMULATION_GENERATORS,
-};
 
 const XP_ROOKIE_TEACH = 20;
 const XP_RECHARGE = 15;
@@ -490,6 +473,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const NODES = getAllSkillNodes();
     const input = parsed.data;
     const tierMatch = input.card_seed.match(/:t([123]):/);
     const tier = (tierMatch ? Number(tierMatch[1]) : 1) as 1 | 2 | 3;
@@ -553,7 +537,8 @@ export async function POST(req: NextRequest) {
         rawDevArcPhase === "wrapped" ? "closer" : rawDevArcPhase;
       const devStrikeCount: 0 | 1 =
         currentProgress.consecutiveFailures >= 1 ? 1 : 0;
-      const ageBand: AgeBand = "7-8";
+      const ageBand: AgeBand = "9-11";
+      const gradeBand: GradeBand = "g3-5";
 
       let payload: Record<string, unknown>;
       let errorCode: ErrorCode | null = null;
@@ -568,7 +553,7 @@ export async function POST(req: NextRequest) {
           const recentError = parseRookieErrorFromSeed(input.card_seed);
           generated = generateRookieBotCard(node.id, input.card_seed, recentError);
         } else {
-          const gen = TRACK_A_GENERATORS[node.id];
+          const gen = getTrackAGenerator(node.id);
           if (!gen) {
             return NextResponse.json({ error: "Generator not found" }, { status: 404 });
           }
@@ -607,6 +592,7 @@ export async function POST(req: NextRequest) {
               diagnostic,
               errorCode: null,
               ageBand,
+              gradeBand,
             });
             if (!coached.usedFallback) {
               store.llmCents += 1;
@@ -721,7 +707,13 @@ export async function POST(req: NextRequest) {
           };
         }
       } else {
-        const card = getTrackBCard(node.id, input.card_seed);
+        const card = getTrackBCardFromRegistry(node.id, input.card_seed);
+      if (!card) {
+        return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
+      }
+        if (!card) {
+          return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
+        }
         if (card.node_id !== node.id) {
           return NextResponse.json(
             { error: "card_seed does not match node_id" },
@@ -741,6 +733,7 @@ export async function POST(req: NextRequest) {
               childClaim: input.answer,
               round: 1,
               ageBand,
+              gradeBand,
             });
             if (!challenger.usedFallback) {
               store.llmCents += 1;
@@ -803,7 +796,9 @@ export async function POST(req: NextRequest) {
               childResponse: input.answer,
               nodeId: node.id,
               ageBand,
+              gradeBand,
               priorObjection: input.prior_objection,
+              rubricDigest: card.rubric_digest,
             });
             if (graded.usedFallback) {
               errorCode = null;
@@ -1015,12 +1010,13 @@ export async function POST(req: NextRequest) {
       getChildProfile(pool, childId),
     ]);
     const ageBand: AgeBand = childProfile?.age_band ?? "7-8";
+    const gradeBand: GradeBand | undefined = childProfile?.grade_band;
     const activeSeconds = sessionRes.rows[0].active_seconds ?? 240;
     const rawArcPhase = computeArcPhase(activeSeconds, 25);
     const arcPhase: DiagnosticContext["pacing_state"]["arc_phase"] =
       rawArcPhase === "wrapped" ? "closer" : rawArcPhase;
 
-    const prevMap = buildQuestMapView(NODES, progressMap);
+    const prevMap = buildQuestMapView(NODES, progressMap, new Date(), gradeBand);
     const prevUnlocked = new Set(
       prevMap.filter((n) => n.status !== "locked").map((n) => n.id),
     );
@@ -1048,7 +1044,7 @@ export async function POST(req: NextRequest) {
         const recentError = parseRookieErrorFromSeed(input.card_seed);
         generated = generateRookieBotCard(node.id, input.card_seed, recentError);
       } else {
-        const gen = TRACK_A_GENERATORS[node.id];
+        const gen = getTrackAGenerator(node.id);
         if (!gen) {
           return NextResponse.json({ error: "Generator not found" }, { status: 404 });
         }
@@ -1234,7 +1230,10 @@ export async function POST(req: NextRequest) {
         }
       }
     } else {
-      const card = getTrackBCard(node.id, input.card_seed);
+      const card = getTrackBCardFromRegistry(node.id, input.card_seed);
+      if (!card) {
+        return NextResponse.json({ error: "Track B card not found" }, { status: 404 });
+      }
       if (card.node_id !== node.id) {
         return NextResponse.json(
           { error: "card_seed does not match node_id" },
@@ -1269,6 +1268,7 @@ export async function POST(req: NextRequest) {
             childClaim: input.answer,
             round: 1,
             ageBand,
+            gradeBand,
           });
           intent = challenger.intent;
           await commitBucketBudget({
@@ -1338,7 +1338,9 @@ export async function POST(req: NextRequest) {
               childResponse: input.answer,
               nodeId: node.id,
               ageBand,
+              gradeBand,
               priorObjection: input.prior_objection,
+              rubricDigest: card.rubric_digest,
             });
             await commitBucketBudget({
               bucket: "rubric",
@@ -1411,7 +1413,7 @@ export async function POST(req: NextRequest) {
       progressMap.set(progressNode.id, updatedProgress);
     }
 
-    const nextMap = buildQuestMapView(NODES, progressMap);
+    const nextMap = buildQuestMapView(NODES, progressMap, new Date(), gradeBand);
     const newlyUnlocked = nextMap
       .filter((n) => n.status !== "locked" && !prevUnlocked.has(n.id))
       .map((n) => ({ id: n.id, title: n.title }));

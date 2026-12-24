@@ -1,5 +1,11 @@
 import { callGeminiCoach } from "@/lib/gemini";
-import type { AgeBand, CoachTurnResult, DiagnosticContext } from "@/lib/types";
+import {
+  ageBandToGradeBand,
+  type AgeBand,
+  type CoachTurnResult,
+  type DiagnosticContext,
+  type GradeBand,
+} from "@/lib/types";
 
 const NEUTRAL_RETRY_FALLBACK: CoachTurnResult = {
   intent: "on_task",
@@ -162,6 +168,19 @@ export function leaksCanonicalAnswer(
   return false;
 }
 
+function getCoachToneLine(gradeBand: GradeBand): string {
+  if (gradeBand === "g9-12") {
+    return "You are a concise Socratic seminar tutor for a high school student (grades 9–12). Ask sharp, respectful questions without fluff.";
+  }
+  if (gradeBand === "g6-8") {
+    return "You are a crisp peer mentor for a middle school student (grades 6–8). Be direct, analytical, and encouraging without sounding babyish.";
+  }
+  if (gradeBand === "g3-5") {
+    return "You are a friendly, objective tutoring coach for a 9–11-year-old. Use clear analytical vocabulary and never sound babyish.";
+  }
+  return "You are a warm, concise tutoring coach for a 7–8-year-old. Use short, clear sentences.";
+}
+
 export async function runSocraticCoach(params: {
   prompt: string;
   childAnswer: string;
@@ -170,6 +189,7 @@ export async function runSocraticCoach(params: {
   diagnostic: DiagnosticContext;
   errorCode: string | null;
   ageBand?: AgeBand;
+  gradeBand?: GradeBand;
 }): Promise<{
   result: CoachTurnResult;
   inputTokens: number;
@@ -178,10 +198,8 @@ export async function runSocraticCoach(params: {
 }> {
   const hintStage = params.hintCount === 0 ? "first_nudge" : "concrete_step";
   const ageBand: AgeBand = params.ageBand ?? "7-8";
-  const toneLine =
-    ageBand === "9-11"
-      ? "You are a crisp, objective tutoring coach for a 9–11-year-old. Use clear analytical vocabulary and never sound babyish."
-      : "You are a concise, objective tutoring coach for a 7–8-year-old.";
+  const gradeBand: GradeBand = params.gradeBand ?? ageBandToGradeBand(ageBand);
+  const toneLine = getCoachToneLine(gradeBand);
 
   const systemPrompt = [
     toneLine,
@@ -198,6 +216,7 @@ export async function runSocraticCoach(params: {
 
   const userPrompt = JSON.stringify({
     hint_stage: hintStage,
+    grade_band: gradeBand,
     age_band: ageBand,
     card_prompt: params.prompt,
     child_submission: params.childAnswer,
@@ -236,6 +255,7 @@ export async function runDebateChallenger(params: {
   childClaim: string;
   round: 1 | 2;
   ageBand?: AgeBand;
+  gradeBand?: GradeBand;
   priorObjection?: string;
 }): Promise<{
   intent: CoachTurnResult["intent"];

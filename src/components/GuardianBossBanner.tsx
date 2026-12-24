@@ -1,19 +1,66 @@
 "use client";
 
+import type { UxSkin } from "@/lib/types";
+
 export function GuardianBossBanner({
   nodeTitle,
   shieldsRemaining,
   totalShields = 3,
   bossTitle,
+  uxSkin = "explorer",
 }: {
   nodeTitle: string;
   shieldsRemaining: number;
   totalShields?: number;
   bossTitle?: string;
+  uxSkin?: UxSkin;
 }) {
   const safeTotal = Math.max(1, totalShields);
   const intact = Math.max(0, Math.min(safeTotal, shieldsRemaining));
-  const heading = bossTitle ?? "Guardian Boss";
+  const heading = bossTitle ?? (uxSkin === "studio" ? "Mastery Check" : "Guardian Boss");
+
+  if (uxSkin === "studio") {
+    const completed = safeTotal - intact;
+    return (
+      <div
+        className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-900"
+        role="region"
+        aria-label={`Mastery Check for ${nodeTitle}: ${completed} of ${safeTotal} items completed`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+              MASTERY CHECK · No hints
+            </p>
+            <h3 className="text-sm font-semibold text-slate-900">{nodeTitle}</h3>
+          </div>
+
+          <div
+            className="flex items-center gap-1.5"
+            aria-label={`${completed} of ${safeTotal} segments complete`}
+          >
+            {Array.from({ length: safeTotal }, (_, idx) => {
+              const isDone = idx < completed;
+              return (
+                <span
+                  key={idx}
+                  aria-hidden="true"
+                  className={`h-2.5 w-8 rounded-full border transition ${
+                    isDone
+                      ? "border-slate-900 bg-slate-900"
+                      : "border-slate-300 bg-white"
+                  }`}
+                />
+              );
+            })}
+            <span className="ml-1 text-xs font-semibold tabular-nums text-slate-600">
+              {completed}/{safeTotal}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

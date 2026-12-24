@@ -247,3 +247,204 @@ export function normalizeRemainderAnswer(
   }
   return { quotient, remainder };
 }
+
+export interface DetailedNumericAnswer {
+  value: number;
+  isPercent: boolean;
+  isScientific: boolean;
+  exponent?: number;
+}
+
+export function normalizeNumericDetailed(
+  raw: string,
+  extraUnit?: string,
+): DetailedNumericAnswer | null {
+  const trimmed = raw.trim().replace(/[−–—]/g, "-");
+  const hasPercentSymbol = /%\s*$/.test(trimmed) || /\bpercent\s*$/i.test(trimmed);
+
+  // Scientific notation: 3.2e4, 3.2E-3, 3.2 × 10^4, 3.2*10^-3
+  const sciStr = stripAllowedUnits(trimmed, extraUnit).replace(/,/g, "").replace(/\s+/g, "");
+  const sciMatch = sciStr.match(/^(-?\d+(?:\.\d+)?)(?:e|[*×·]10\^?)\(?([+-]?\d+)\)?$/i);
+  if (sciMatch) {
+    const mantissa = Number(sciMatch[1]);
+    const exp = Number(sciMatch[2]);
+    if (Number.isFinite(mantissa) && Number.isInteger(exp) && Math.abs(exp) <= 300) {
+      const value = mantissa * Math.pow(10, exp);
+      if (Number.isFinite(value)) {
+        return { value, isPercent: false, isScientific: true, exponent: exp };
+      }
+    }
+    return null;
+  }
+
+  const base = normalizeNumericAnswer(trimmed, extraUnit);
+  if (base === null) return null;
+  return { value: base, isPercent: hasPercentSymbol, isScientific: false };
+}
+
+export function normalizeCoordinateAnswer(raw: string): number[] | null {
+  const cleaned = raw
+    .trim()
+    .replace(/[−–—]/g, "-")
+    .replace(/^\(\s*/, "")
+    .replace(/\s*\)$/, "");
+  if (!cleaned.includes(",")) return null;
+  const parts = cleaned.split(",").map((p) => p.trim());
+  if (parts.length < 2 || parts.length > 4) return null;
+
+  const coords: number[] = [];
+  for (const part of parts) {
+    const num = normalizeNumericDetailed(part);
+    if (num) {
+      coords.push(num.value);
+      continue;
+    }
+    const frac = normalizeFractionAnswer(part);
+    if (frac) {
+      coords.push(frac.numerator / frac.denominator);
+      continue;
+    }
+    const sqrtMatch = part.match(/^(-?)sqrt\(\s*(\d+(?:\.\d+)?)\s*\)$/i);
+    if (sqrtMatch) {
+      const v = Math.sqrt(Number(sqrtMatch[2]));
+      coords.push(sqrtMatch[1] === "-" ? -v : v);
+      continue;
+    }
+    return null;
+  }
+  return coords;
+}
+
+export interface NormalizedInequality {
+  variable: string;
+  lower: { value: number; inclusive: boolean } | null;
+  upper: { value: number; inclusive: boolean } | null;
+  nonBareVariable?: boolean;
+}
+
+function flipOp(op: string): "<" | "<=" | ">" | ">=" {
+  if (op === "<") return ">";
+  if (op === "<=") return ">=";
+  if (op === ">") return "<";
+  return "<=";
+}
+
+export function normalizeInequalityAnswer(raw: string): NormalizedInequality | null {
+  const cleaned = raw
+    .trim()
+    .replace(/[−–—]/g, "-")
+    .replace(/≤/g, "<=")
+    .replace(/≥/g, ">=")
+    .replace(/\s+/g, " ");
+
+  // Compound inequality: -2 <= x < 5
+  const compoundMatch = cleaned.match(
+    /^(-?\d+(?:\.\d+)?)\s*(<=|<)\s*([a-z])\s*(<=|<)\s*(-?\d+(?:\.\d+)?)$/i,
+  );
+  if (compoundMatch) {
+    const low = Number(compoundMatch[1]);
+    const lowOp = compoundMatch[2];
+    const variable = compoundMatch[3].toLowerCase();
+    const highOp = compoundMatch[4];
+    const high = Number(compoundMatch[5]);
+    if (Number.isFinite(low) && Number.isFinite(high)) {
+      return {
+        variable,
+        lower: { value: low, inclusive: lowOp === "<=" },
+        upper: { value: high, inclusive: highOp === "<=" },
+      };
+    }
+  }
+
+  // Single inequality: x > 4 or 4 < x
+  const singleMatch = cleaned.match(/^(.+?)\s*(<=|>=|<|>)\s*(.+)$/);
+  if (!singleMatch) return null;
+  const lhs = singleMatch[1].trim();
+  const op = singleMatch[2] as "<" | "<=" | ">" | ">=";
+  const rhs = singleMatch[3].trim();
+
+  const lhsVar = /^[a-z]$/i.test(lhs);
+  const rhsVar = /^[a-z]$/i.test(rhs);
+  const lhsNum = normalizeNumericAnswer(lhs);
+  const rhsNum = normalizeNumericAnswer(rhs);
+
+  if (lhsVar && rhsNum !== null) {
+    const v = lhs.toLowerCase();
+    if (op === ">" || op === ">=") {
+      return { variable: v, lower: { value: rhsNum, inclusive: op === ">=" }, upper: null };
+    }
+    return { variable: v, lower: null, upper: { value: rhsNum, inclusive: op === "<=" } };
+  }
+
+  if (rhsVar && lhsNum !== null) {
+    const v = rhs.toLowerCase();
+    const flipped = flipOp(op);
+    if (flipped === ">" || flipped === ">=") {
+      return { variable: v, lower: { value: lhsNum, inclusive: flipped === ">=" }, upper: null };
+    }
+    return { variable: v, lower: null, upper: { value: lhsNum, inclusive: flipped === "<=" } };
+  }
+
+  return {
+    variable: "",
+    lower: null,
+    upper: null,
+    nonBareVariable: true,
+  };
+}
+
+export interface NormalizedSolutionSet {
+  solutions: number[];
+  specialSet?: "empty" | "all_reals";
+}
+
+export function normalizeSolutionSetAnswer(raw: string): NormalizedSolutionSet | null {
+  const cleaned = raw
+    .trim()
+    .replace(/[−–—]/g, "-")
+    .toLowerCase();
+  if (!cleaned) return null;
+
+  if (/^(no solution|none|empty|empty set|∅|\{\s*\})$/.test(cleaned)) {
+    return { solutions: [], specialSet: "empty" };
+  }
+  if (/^(all real numbers|all reals|r|ℝ|\(-∞,\s*∞\))$/.test(cleaned)) {
+    return { solutions: [], specialSet: "all_reals" };
+  }
+
+  // Handle x = ±3
+  const pmMatch = cleaned.match(/^(?:[a-z]\s*=\s*)?(?:±|\+\/-|\+-)\s*(\d+(?:\.\d+)?)$/);
+  if (pmMatch) {
+    const v = Number(pmMatch[1]);
+    if (Number.isFinite(v)) {
+      return { solutions: v === 0 ? [0] : [-v, v] };
+    }
+  }
+
+  const stripped = cleaned
+    .replace(/^[a-z]\s*=\s*/i, "")
+    .replace(/^\{\s*/, "")
+    .replace(/\s*\}$/, "");
+
+  const parts = stripped.split(/\s*(?:,|;|or)\s*/i).filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const solutions: number[] = [];
+  for (const part of parts) {
+    const token = part.replace(/^[a-z]\s*=\s*/i, "").trim();
+    const num = normalizeNumericDetailed(token);
+    if (num) {
+      solutions.push(num.value);
+      continue;
+    }
+    const frac = normalizeFractionAnswer(token);
+    if (frac) {
+      solutions.push(frac.numerator / frac.denominator);
+      continue;
+    }
+    return null;
+  }
+
+  solutions.sort((a, b) => a - b);
+  return { solutions };
+}

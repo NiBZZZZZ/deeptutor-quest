@@ -31,13 +31,18 @@ function selectPreferredVoice(): SpeechSynthesisVoice | null {
 export function ReadAloudButton({
   text,
   label = "Read Aloud",
+  autoPlay = false,
+  defaultRate = 1,
 }: {
   text: string;
   label?: string;
+  autoPlay?: boolean;
+  defaultRate?: number;
 }) {
+  const normalizedDefault: 0.8 | 1 = defaultRate <= 0.85 ? 0.8 : 1;
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [rate, setRate] = useState<0.8 | 1>(1);
+  const [rate, setRate] = useState<0.8 | 1>(normalizedDefault);
 
   useEffect(() => {
     const isSupported = typeof window !== "undefined" && "speechSynthesis" in window;
@@ -51,11 +56,29 @@ export function ReadAloudButton({
     };
     window.speechSynthesis.addEventListener?.("voiceschanged", handleVoicesChanged);
 
+    if (autoPlay && text.trim()) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        const voice = selectPreferredVoice();
+        if (voice) utterance.voice = voice;
+        utterance.lang = "en-US";
+        utterance.rate = normalizedDefault;
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Silently ignore browser autoplay restrictions without console noise.
+        setSpeaking(false);
+      }
+    }
+
     return () => {
       window.speechSynthesis.removeEventListener?.("voiceschanged", handleVoicesChanged);
       window.speechSynthesis.cancel();
     };
-  }, [text]);
+  }, [text, autoPlay, normalizedDefault]);
 
   if (!supported || !text.trim()) return null;
 

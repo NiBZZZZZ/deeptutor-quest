@@ -1,4 +1,4 @@
-import type { ArcPhase, SkillNode } from "@/lib/types";
+import { gradeBandRange, type ArcPhase, type GradeBand, type SkillNode } from "@/lib/types";
 import {
   isBossStageDue,
   isReviewDue,
@@ -17,9 +17,39 @@ function isNodeUnlocked(
   node: SkillNode,
   progressMap: Map<string, NodeProgressState>,
   masteredIds: Set<string>,
+  nodeById: Map<string, SkillNode>,
+  bandMin?: number,
 ): boolean {
   if (progressMap.has(node.id)) return true;
-  return node.prerequisite_ids.every((pid) => masteredIds.has(pid));
+  return node.prerequisite_ids.every((pid) => {
+    if (masteredIds.has(pid)) return true;
+    if (bandMin !== undefined) {
+      const prereq = nodeById.get(pid);
+      if (prereq && (prereq.grade_max ?? 5) < bandMin) return true;
+    }
+    return false;
+  });
+}
+
+function isWithinBandOrReach(node: SkillNode, learnerBand?: GradeBand): boolean {
+  if (!learnerBand) return true;
+  const [bandMin, bandMax] = gradeBandRange(learnerBand);
+  const gMin = node.grade_min ?? 1;
+  const gMax = node.grade_max ?? 5;
+  // Active band window or unlocked reach node (starts at or just above bandMax).
+  if (gMax >= bandMin && gMin <= bandMax) return true;
+  if (gMin > bandMax) return true;
+  return false;
+}
+
+function hasMasteredDownstream(
+  nodeId: string,
+  nodes: SkillNode[],
+  masteredIds: Set<string>,
+): boolean {
+  return nodes.some(
+    (n) => n.prerequisite_ids.includes(nodeId) && masteredIds.has(n.id),
+  );
 }
 
 export function pickNextRecommendedNode(params: {
@@ -30,26 +60,48 @@ export function pickNextRecommendedNode(params: {
   cleanStreak?: number;
   probesUsed?: number;
   now?: Date;
+  learnerBand?: GradeBand;
 }): RecommendedNodeResult {
   const now = params.now ?? new Date();
   const recentNodeIds = params.recentNodeIds ?? [];
   const recentSet = new Set(recentNodeIds);
   const lastNodeId =
     recentNodeIds.length > 0 ? recentNodeIds[recentNodeIds.length - 1] : null;
-  const lastNode = lastNodeId
-    ? params.nodes.find((n) => n.id === lastNodeId) ?? null
-    : null;
+  const nodeById = new Map(params.nodes.map((n) => [n.id, n]));
+  const lastNode = lastNodeId ? nodeById.get(lastNodeId) ?? null : null;
+
+  const [bandMin] = params.learnerBand
+    ? gradeBandRange(params.learnerBand)
+    : [undefined, undefined];
 
   const masteredIds = new Set<string>();
   for (const [id, state] of params.progressMap.entries()) {
     if (state.status === "mastered") masteredIds.add(id);
   }
 
-  const unlockedNonMastered = params.nodes.filter((node) => {
+  const bandMaxDifficulty = params.learnerBand
+    ? Math.max(
+        1,
+        ...params.nodes
+          .filter((n) => {
+            const [, bMax] = gradeBandRange(params.learnerBand!);
+            return (n.grade_min ?? 1) <= bMax && (n.grade_max ?? 5) >= (bandMin ?? 1);
+          })
+          .map((n) => n.difficulty_band),
+      )
+    : Number.POSITIVE_INFINITY;
+
+  const unlockedNonMasteredAll = params.nodes.filter((node) => {
     const state = params.progressMap.get(node.id);
     if (state?.status === "mastered") return false;
-    return isNodeUnlocked(node, params.progressMap, masteredIds);
+    return isNodeUnlocked(node, params.progressMap, masteredIds, nodeById, bandMin);
   });
+
+  const unlockedInBand = unlockedNonMasteredAll.filter((node) =>
+    isWithinBandOrReach(node, params.learnerBand),
+  );
+  const unlockedNonMastered =
+    unlockedInBand.length > 0 ? unlockedInBand : unlockedNonMasteredAll;
 
   // 1. Boss-ready unlocked non-mastered node
   const bossCandidates = unlockedNonMastered.filter((node) => {
@@ -71,7 +123,17 @@ export function pickNextRecommendedNode(params: {
 
   const dueRechargeNodes = params.nodes.filter((node) => {
     const state = params.progressMap.get(node.id);
-    return Boolean(state && isReviewDue(state, now));
+    if (!state || !isReviewDue(state, now)) return false;
+    // Hierarchical Mastery Subsumption: suppress warmup recharges for trivial below-band
+    // mastered nodes when a downstream node is already mastered.
+    if (
+      bandMin !== undefined &&
+      (node.grade_max ?? 5) < bandMin &&
+      hasMasteredDownstream(node.id, params.nodes, masteredIds)
+    ) {
+      return false;
+    }
+    return true;
   });
 
   // 2. Warmup spaced-review recharge (prefer not recently seen)
@@ -118,7 +180,7 @@ export function pickNextRecommendedNode(params: {
     }
   }
 
-  // 3. Diagnostic probe on clean streak inside frontier phase
+  // 3. Diagnostic probe on clean streak inside frontier phase (capped at bandMaxDifficulty + 1)
   if (
     shouldTriggerDiagnosticProbe({
       arcPhase: params.arcPhase,
@@ -127,8 +189,12 @@ export function pickNextRecommendedNode(params: {
     }) &&
     unlockedNonMastered.length > 0
   ) {
-    const probePool = unlockedNonMastered.filter((n) => !recentSet.has(n.id));
-    const candidates = probePool.length > 0 ? probePool : unlockedNonMastered;
+    const cappedPool = unlockedNonMastered.filter(
+      (n) => n.difficulty_band <= bandMaxDifficulty + 1,
+    );
+    const eligiblePool = cappedPool.length > 0 ? cappedPool : unlockedNonMastered;
+    const probePool = eligiblePool.filter((n) => !recentSet.has(n.id));
+    const candidates = probePool.length > 0 ? probePool : eligiblePool;
     const sorted = [...candidates].sort((a, b) => {
       const bandDiff = b.difficulty_band - a.difficulty_band;
       if (bandDiff !== 0) return bandDiff;

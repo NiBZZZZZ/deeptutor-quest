@@ -41,6 +41,17 @@ const ERROR_LABELS: Record<ErrorCode, string> = {
   spatial_orientation: "Rotated or folded cube face incorrectly",
   confounded_variable: "Changed more than one test variable",
   short_term_greed: "Picked short-term move over long-term trust",
+  syntax_malformed: "Math notation syntax slip",
+  algebra_equivalence: "Algebraic expression not equivalent",
+  unsimplified_form: "Expression needs simplifying",
+  unfactored_form: "Expression needs factoring",
+  coordinate_swapped: "Swapped x and y coordinates",
+  inequality_direction: "Inequality sign flipped",
+  inequality_boundary: "Inclusive vs. strict boundary slip",
+  missing_solution: "Missed a valid solution",
+  extraneous_solution: "Included an extra invalid solution",
+  exponent_magnitude: "Power-of-10 exponent off",
+  percent_decimal_shift: "Percent/decimal shifted by 100×",
 };
 
 function getErrorLabel(code: string): string {

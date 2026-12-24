@@ -8,6 +8,15 @@ import {
 
 const LLM_TIMEOUT_MS = 12_000;
 const MAX_CHILD_OUTPUT_TOKENS = 250;
+const MAX_RUBRIC_OUTPUT_TOKENS = 380;
+
+function getCoachModel(): string {
+  return process.env.GEMINI_COACH_MODEL?.trim() || "gemini-3.5-flash-lite";
+}
+
+function getRubricModel(): string {
+  return process.env.GEMINI_RUBRIC_MODEL?.trim() || "gemini-3.8-flash";
+}
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -39,7 +48,7 @@ export async function callGeminiCoach(params: {
   const ai = getClient();
   const response = await withTimeout(
     ai.models.generateContent({
-      model: "gemini-3.5-flash-lite",
+      model: getCoachModel(),
       contents: params.userPrompt,
       config: {
         systemInstruction: params.systemPrompt,
@@ -79,11 +88,11 @@ export async function callGeminiRubric(params: {
   const ai = getClient();
   const response = await withTimeout(
     ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: getRubricModel(),
       contents: params.userPrompt,
       config: {
         systemInstruction: params.systemPrompt,
-        maxOutputTokens: MAX_CHILD_OUTPUT_TOKENS,
+        maxOutputTokens: MAX_RUBRIC_OUTPUT_TOKENS,
         temperature: 0.1,
         responseMimeType: "application/json",
         responseSchema: {
