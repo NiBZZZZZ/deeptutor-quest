@@ -1183,16 +1183,6 @@ export default function PlayPage() {
                   Find My Level · {placementIdx + 1} / {placementCards.length}
                 </p>
                 <div className="flex items-center gap-2">
-                  <ReadAloudButton
-                    autoPlay={autoReadAloud}
-                    defaultRate={uxSkin === "early_reader" ? 0.8 : 1}
-                    text={buildCardReadAloudText({
-                      track: currentPlacementCard.track,
-                      prompt: currentPlacementCard.prompt,
-                      widget: currentPlacementCard.widget,
-                      card: currentPlacementCard.card,
-                    })}
-                  />
                   <button
                     type="button"
                     onClick={() => void handleSkipPlacement()}
@@ -1260,6 +1250,8 @@ export default function PlayPage() {
                 {currentPlacementCard.track === "A" &&
                   !widgetHasDedicatedInput(currentPlacementCard.widget) && (
                     <input
+                      id="placement-answer"
+                      name="placement-answer"
                       type="text"
                       value={placementCurrentAnswer}
                       onChange={(e) => setPlacementCurrentAnswer(e.target.value)}
@@ -1712,6 +1704,8 @@ export default function PlayPage() {
                 <div className="flex flex-col gap-3 sm:flex-row">
                   {!hasDedicatedInput && (
                     <input
+                      id="play-answer"
+                      name="play-answer"
                       type="text"
                       value={answer}
                       onChange={(e) => setAnswer(e.target.value)}

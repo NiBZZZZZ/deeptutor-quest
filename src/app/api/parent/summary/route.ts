@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireParent } from "@/admin/auth";
-import skillGraphData from "@/curriculum/skill-graph.json";
+import { getAllSkillNodes } from "@/curriculum/registry";
 import { getCurrentMonthUtc, getPool } from "@/lib/db";
 import { getDevStore, isDevMemoryMode } from "@/lib/dev-store";
 import {
@@ -13,9 +13,9 @@ import {
 } from "@/lib/progress-db";
 import { computeTrophiesFromTurns } from "@/session/trophies";
 import { isReviewDue } from "@/session/state-machine";
-import type { ChildProfile, ErrorCode, SkillNode } from "@/lib/types";
+import type { ChildProfile, ErrorCode } from "@/lib/types";
 
-const NODES = skillGraphData as SkillNode[];
+const NODES = getAllSkillNodes();
 const NODE_TITLE_MAP = new Map(NODES.map((n) => [n.id, n.title]));
 
 const ERROR_LABELS: Record<ErrorCode, string> = {

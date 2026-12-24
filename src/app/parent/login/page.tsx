@@ -99,7 +99,10 @@ export default function ParentLoginPage() {
         <label className="block space-y-1">
           <span className="text-sm font-semibold text-slate-700">Email</span>
           <input
+            id="parent-email"
+            name="email"
             type="email"
+            autoComplete="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -111,7 +114,10 @@ export default function ParentLoginPage() {
         <label className="block space-y-1">
           <span className="text-sm font-semibold text-slate-700">Password</span>
           <input
+            id="parent-password"
+            name="password"
             type="password"
+            autoComplete={mode === "signup" ? "new-password" : "current-password"}
             required
             minLength={6}
             value={password}

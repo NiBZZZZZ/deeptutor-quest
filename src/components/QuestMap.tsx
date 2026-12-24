@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { GradeBand, UxSkin } from "@/lib/types";
+import { gradeBandRange, type GradeBand, type UxSkin } from "@/lib/types";
 import type { QuestMapNodeView } from "@/session/quest-map";
 
 type DomainFilter =
@@ -91,9 +91,31 @@ export function QuestMap({
   onSelectNode: (nodeId: string, mode?: "boss" | "recharge" | "frontier") => void;
 }) {
   const [filter, setFilter] = useState<DomainFilter>("all");
-  const visibleNodes = nodes.filter((n) => matchesFilter(n, filter));
-  const masteredCount = nodes.filter((n) => n.status === "mastered").length;
-  const rechargeCount = nodes.filter((n) => n.reviewDue).length;
+  const [showAllGrades, setShowAllGrades] = useState(false);
+
+  const scopedNodes = (() => {
+    if (!gradeBand || showAllGrades) return nodes;
+    const [bandMin, bandMax] = gradeBandRange(gradeBand);
+    return nodes.filter((n) => {
+      if (
+        n.status === "mastered" ||
+        n.status === "practicing" ||
+        n.streak > 0 ||
+        n.id === recommendedNodeId ||
+        n.id === activeNodeId
+      ) {
+        return true;
+      }
+      const nMin = n.grade_min ?? 3;
+      const nMax = n.grade_max ?? 5;
+      return nMin <= bandMax + 1 && nMax >= bandMin;
+    });
+  })();
+
+  const hiddenCount = nodes.length - scopedNodes.length;
+  const visibleNodes = scopedNodes.filter((n) => matchesFilter(n, filter));
+  const masteredCount = scopedNodes.filter((n) => n.status === "mastered").length;
+  const rechargeCount = scopedNodes.filter((n) => n.reviewDue).length;
 
   if (uxSkin === "studio") {
     const domains = [
@@ -127,12 +149,21 @@ export function QuestMap({
               </span>
             )}
             <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-slate-700">
-              {masteredCount} / {nodes.length} Mastered
+              {masteredCount} / {scopedNodes.length} Mastered
             </span>
             {rechargeCount > 0 && (
               <span className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-900">
                 {rechargeCount} Review Due
               </span>
+            )}
+            {(hiddenCount > 0 || showAllGrades) && (
+              <button
+                type="button"
+                onClick={() => setShowAllGrades((v) => !v)}
+                className="min-h-11 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {showAllGrades ? "My Grade Level" : `Explore All Grades (+${hiddenCount})`}
+              </button>
             )}
           </div>
           <span className="text-xs text-slate-500">
@@ -271,12 +302,21 @@ export function QuestMap({
             Quest Map
           </h2>
           <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold tabular-nums text-emerald-800">
-            {masteredCount} / {nodes.length} Mastered
+            {masteredCount} / {scopedNodes.length} Mastered
           </span>
           {rechargeCount > 0 && (
             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
               ⚡ {rechargeCount} Shield{rechargeCount > 1 ? "s" : ""} Due
             </span>
+          )}
+          {(hiddenCount > 0 || showAllGrades) && (
+            <button
+              type="button"
+              onClick={() => setShowAllGrades((v) => !v)}
+              className="min-h-11 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              {showAllGrades ? "My Grade Level" : `Explore All Grades (+${hiddenCount})`}
+            </button>
           )}
         </div>
         <span className="text-xs text-slate-500">
