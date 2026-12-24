@@ -7,7 +7,7 @@ import {
   getChildActiveCookieOptions,
   getChildUnlockedCookieOptions,
   hashDeviceToken,
-  requirePairedChild,
+  requirePairedDevice,
   verifyPinHash,
 } from "@/admin/auth";
 import { getPool } from "@/lib/db";
@@ -20,7 +20,7 @@ const UnlockSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const { childId: defaultChildId, deviceId } = await requirePairedChild();
+    const { childId: defaultChildId, deviceId } = await requirePairedDevice();
     const body = await req.json();
     const parsed = UnlockSchema.safeParse(body);
     if (!parsed.success) {

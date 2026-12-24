@@ -122,7 +122,7 @@ export async function requireParent(): Promise<{ userId: string; authSubject: st
   return { userId: parentId, authSubject: user.id };
 }
 
-export async function requirePairedChild(): Promise<{ childId: string; deviceId: string }> {
+export async function requirePairedDevice(): Promise<{ childId: string; deviceId: string }> {
   if (assertDevBypassSafe()) {
     return {
       childId: "00000000-0000-0000-0000-000000000002",
@@ -163,15 +163,28 @@ export async function requirePairedChild(): Promise<{ childId: string; deviceId:
     }
   }
 
+  return { childId: resolvedChildId, deviceId };
+}
+
+export async function requirePairedChild(): Promise<{ childId: string; deviceId: string }> {
+  if (assertDevBypassSafe()) {
+    return {
+      childId: "00000000-0000-0000-0000-000000000002",
+      deviceId: "dev-device",
+    };
+  }
+
+  const { childId, deviceId } = await requirePairedDevice();
+  const cookieStore = await cookies();
   const unlockedToken = cookieStore.get(CHILD_UNLOCKED_COOKIE)?.value;
   const validUnlock = Boolean(
     unlockedToken &&
-      (unlockedToken === hashDeviceToken(`${deviceId}:${resolvedChildId}`) ||
+      (unlockedToken === hashDeviceToken(`${deviceId}:${childId}`) ||
         unlockedToken === hashDeviceToken(deviceId)),
   );
   if (!validUnlock) {
     throw new Error("UNAUTHORIZED");
   }
 
-  return { childId: resolvedChildId, deviceId };
+  return { childId, deviceId };
 }
