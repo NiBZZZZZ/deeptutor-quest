@@ -229,6 +229,10 @@ export default function PlayPage() {
     setIsBossAttempt(false);
     setActiveMode("solve");
     setBossBlocked(false);
+    setBossTargetNodeId(null);
+    setBossDefeated(false);
+    setBossShields(TOTAL_BOSS_SHIELDS);
+    setNodeProgress(null);
     setRushNudge(null);
     setSolved(false);
     setFeedback(null);
@@ -662,6 +666,7 @@ export default function PlayPage() {
         }),
       });
       const data = (await res.json()) as {
+        error?: string;
         reply?: string;
         hint_count?: 0 | 1 | 2;
       };
@@ -699,7 +704,9 @@ export default function PlayPage() {
           hint_count: hintCount,
           is_boss_attempt: isBossAttempt,
           boss_shield_index: currentShieldIndex,
-          boss_target_node_id: bossTargetNodeId ?? undefined,
+          ...(isBossAttempt && !gauntletActive && bossTargetNodeId
+            ? { boss_target_node_id: bossTargetNodeId }
+            : {}),
           confidence,
           reflection_tag: reflectionTag,
           card_mode: gauntletActive ? "gauntlet" : activeMode,
@@ -711,6 +718,7 @@ export default function PlayPage() {
       });
       if (reflectionTag) setReflectionTag(undefined);
       const data = (await res.json()) as {
+        error?: string;
         reply?: string;
         hint_count?: 0 | 1 | 2;
         correct?: boolean;
@@ -728,6 +736,13 @@ export default function PlayPage() {
         newly_unlocked_nodes?: Array<{ id: string; title: string }>;
         quest_map?: QuestMapNodeView[];
       };
+
+      if (!res.ok) {
+        setFeedback(
+          data.error ?? "Something went wrong checking your answer. Please try again.",
+        );
+        return;
+      }
 
       if (isDebateMode && data.debate_objection) {
         setFeedback(null);
@@ -763,6 +778,13 @@ export default function PlayPage() {
         setAnswer("");
         return;
       }
+      if (!res.ok) {
+        setFeedback(
+          data.error ?? "Something went wrong checking your answer. Please try again.",
+        );
+        return;
+      }
+
       if (isDebateMode && data.debate_objection) {
         setDebateObjection(data.debate_objection);
         setDebateRound(2);
@@ -1504,6 +1526,7 @@ export default function PlayPage() {
                   {nodeProgress &&
                     activeCard.node.id === activeNodeId &&
                     !isBossAttempt &&
+                    !gauntletActive &&
                     activeMode === "solve" &&
                     activeMapNode?.status !== "mastered" && (
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
