@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { fingerprintTrackACard } from "@/curriculum/fingerprint";
+import { buildExactCardWorkedExample } from "@/curriculum/lesson-engine";
 import {
   getAllSkillNodes,
+  getSkillNodeById,
   getTrackAGenerator,
   getTrackBCardFromRegistry,
 } from "@/curriculum/registry";
@@ -163,5 +165,24 @@ describe("zero-repeat Track B selection & AI card validator", () => {
     const a = gen("math-fermi-estimation:t1:100", 1);
     const b = gen("math-fermi-estimation:t1:100", 1);
     expect(fingerprintTrackACard(a)).toBe(fingerprintTrackACard(b));
+  });
+
+  it("buildExactCardWorkedExample reproduces the exact active Track A card prompt & answer", async () => {
+    const node = getSkillNodeById("math-quadratics-systems")!;
+    const seed = "math-quadratics-systems:t1:exact-test-42";
+    const expected = getTrackAGenerator(node.id)!(seed, 1);
+
+    const example = await buildExactCardWorkedExample({
+      node,
+      activeCardSeed: seed,
+      tier: 1,
+      pool: null,
+    });
+
+    expect(example).not.toBeNull();
+    expect(example!.track).toBe("A");
+    expect(example!.card_seed).toBe(seed);
+    expect(example!.prompt).toBe(expected.prompt);
+    expect(example!.final_answer).toBe(expected.answer.value);
   });
 });

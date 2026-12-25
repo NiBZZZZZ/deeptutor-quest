@@ -4,6 +4,7 @@ import { requirePairedChild } from "@/admin/auth";
 import { commitBucketBudget, reserveBucketBudget } from "@/admin/caps";
 import {
   buildDeterministicTwinExample,
+  buildExactCardWorkedExample,
   getOrGenerateLessonBlueprint,
   resolveUnmasteredPrerequisite,
 } from "@/curriculum/lesson-engine";
@@ -24,12 +25,14 @@ const LessonStartSchema = z.object({
   active_card_seed: z.string().optional(),
   tier: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   skip_prereq_stepdown: z.boolean().optional(),
+  use_current_question: z.boolean().optional(),
 });
 
 const LessonAskSchema = z.object({
   action: z.literal("ask"),
   node_id: z.string().min(1),
   active_card_seed: z.string().optional(),
+  used_current_question: z.boolean().optional(),
   twin_prompt: z.string().min(1).max(600),
   twin_steps: z.array(z.string()).max(6).default([]),
   focused_step_index: z.number().int().min(0).max(6).optional(),
@@ -90,22 +93,59 @@ export async function POST(req: NextRequest) {
       const profile = pool ? await getChildProfile(pool, childId) : null;
       const gradeBand: GradeBand = profile?.grade_band ?? "g3-5";
 
-      const prereqNode = !body.skip_prereq_stepdown
-        ? resolveUnmasteredPrerequisite(node, progressMap)
-        : null;
+      const useCurrent = Boolean(body.use_current_question && body.active_card_seed);
+      const prereqNode =
+        !useCurrent && !body.skip_prereq_stepdown
+          ? resolveUnmasteredPrerequisite(node, progressMap)
+          : null;
       const targetNode = prereqNode ?? node;
       const steppedDown = Boolean(prereqNode);
 
       const [{ blueprint }, twin] = await Promise.all([
         getOrGenerateLessonBlueprint({ pool, node: targetNode, gradeBand }),
-        Promise.resolve(
-          buildDeterministicTwinExample({
-            node: targetNode,
-            activeCardSeed: steppedDown ? undefined : body.active_card_seed,
-            tier: body.tier ?? 1,
-          }),
-        ),
+        useCurrent && body.active_card_seed
+          ? buildExactCardWorkedExample({
+              node,
+              activeCardSeed: body.active_card_seed,
+              tier: body.tier ?? 1,
+              pool,
+            }).then(
+              (exact) =>
+                exact ??
+                buildDeterministicTwinExample({
+                  node,
+                  activeCardSeed: body.active_card_seed,
+                  tier: body.tier ?? 1,
+                }),
+            )
+          : Promise.resolve(
+              buildDeterministicTwinExample({
+                node: targetNode,
+                activeCardSeed: steppedDown ? undefined : body.active_card_seed,
+                tier: body.tier ?? 1,
+              }),
+            ),
       ]);
+
+      if (useCurrent && body.active_card_seed && pool) {
+        await pool
+          .query(
+            `INSERT INTO card_attempt_state (child_id, node_id, card_seed, attempts, status, locked_at, updated_at)
+             VALUES ($1, $2, $3, 0, 'locked', now(), now())
+             ON CONFLICT (child_id, card_seed) DO UPDATE
+               SET status = 'locked',
+                   locked_at = COALESCE(card_attempt_state.locked_at, now()),
+                   updated_at = now()`,
+            [childId, node.id, body.active_card_seed],
+          )
+          .catch(() => {});
+        await pool
+          .query(`DELETE FROM active_cards WHERE child_id = $1 AND node_id = $2`, [
+            childId,
+            node.id,
+          ])
+          .catch(() => {});
+      }
 
       if (pool) {
         await pool
@@ -119,6 +159,8 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         stepped_down: steppedDown,
+        used_current_question: useCurrent,
+        must_swap_after: useCurrent,
         original_node: { id: node.id, title: node.title },
         target_node: targetNode,
         blueprint,
@@ -234,7 +276,7 @@ export async function POST(req: NextRequest) {
     }).catch(() => {});
 
     let reply = res.data.reply;
-    if (activeCanonical && leaksCanonicalAnswer(reply, activeCanonical)) {
+    if (!body.used_current_question && activeCanonical && leaksCanonicalAnswer(reply, activeCanonical)) {
       reply =
         "Good question! Focus on the pattern shown in the example steps above, then try applying that exact same method to your problem.";
     }

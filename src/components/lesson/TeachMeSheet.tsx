@@ -32,6 +32,8 @@ interface TwinWorkedExample {
 
 interface LessonPayload {
   stepped_down: boolean;
+  used_current_question?: boolean;
+  must_swap_after?: boolean;
   original_node: { id: string; title: string };
   target_node: SkillNode;
   blueprint: LessonBlueprint;
@@ -44,6 +46,7 @@ export function TeachMeSheet({
   activeCardSeed,
   sessionId,
   autoReadAloud = false,
+  initialUseCurrentQuestion = false,
   onClose,
   onFinish,
   onStepDownPractice,
@@ -52,8 +55,9 @@ export function TeachMeSheet({
   activeCardSeed?: string;
   sessionId?: string | null;
   autoReadAloud?: boolean;
-  onClose: () => void;
-  onFinish: (lessonNodeId: string) => void;
+  initialUseCurrentQuestion?: boolean;
+  onClose: (mustSwap?: boolean) => void;
+  onFinish: (lessonNodeId: string, mustSwap?: boolean) => void;
   onStepDownPractice: (prereqNode: SkillNode, originalNode: { id: string; title: string }) => void;
 }) {
   const [lesson, setLesson] = useState<LessonPayload | null>(null);
@@ -74,7 +78,7 @@ export function TeachMeSheet({
   const [qaLoading, setQaLoading] = useState(false);
   const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
 
-  async function fetchLesson(skipPrereqStepdown = false) {
+  async function fetchLesson(skipPrereqStepdown = false, useCurrentQuestion = initialUseCurrentQuestion) {
     setLoading(true);
     setError(null);
     setBeat(1);
@@ -94,6 +98,7 @@ export function TeachMeSheet({
           node_id: nodeId,
           active_card_seed: activeCardSeed,
           skip_prereq_stepdown: skipPrereqStepdown,
+          use_current_question: useCurrentQuestion,
         }),
       });
       if (!res.ok) {
@@ -110,9 +115,9 @@ export function TeachMeSheet({
   }
 
   useEffect(() => {
-    void fetchLesson(false);
+    void fetchLesson(false, initialUseCurrentQuestion);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeId, activeCardSeed]);
+  }, [nodeId, activeCardSeed, initialUseCurrentQuestion]);
 
   async function askFollowUp(mode: "simpler" | "question", overrideQuestion?: string) {
     if (!lesson?.twin || qaLoading) return;
@@ -131,6 +136,7 @@ export function TeachMeSheet({
           action: "ask",
           node_id: lesson.target_node.id,
           active_card_seed: activeCardSeed,
+          used_current_question: Boolean(lesson.used_current_question),
           twin_prompt: lesson.twin.prompt,
           twin_steps: lesson.twin.steps,
           focused_step_index: Math.max(0, revealedSteps - 1),
@@ -204,7 +210,7 @@ export function TeachMeSheet({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => onClose(Boolean(lesson?.must_swap_after))}
               className="min-h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100"
             >
               Close
@@ -249,6 +255,21 @@ export function TeachMeSheet({
             </div>
           ) : lesson ? (
             <>
+              {!lesson.used_current_question && activeCardSeed && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs">
+                  <span className="font-medium text-indigo-950">
+                    Want me to walk through your exact question instead?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchLesson(true, true)}
+                    className="rounded-lg bg-white px-3 py-1.5 font-bold text-indigo-700 shadow-sm ring-1 ring-indigo-200 hover:bg-indigo-100"
+                  >
+                    Teach me THIS exact question as an example (then skip to a new one)
+                  </button>
+                </div>
+              )}
+
               {lesson.stepped_down && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-950">
                   <span>
@@ -257,7 +278,7 @@ export function TeachMeSheet({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void fetchLesson(true)}
+                    onClick={() => void fetchLesson(true, false)}
                     className="font-bold text-indigo-700 underline hover:text-indigo-900"
                   >
                     Stay on {lesson.original_node.title} instead
@@ -308,7 +329,9 @@ export function TeachMeSheet({
                 <div className="space-y-3">
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                     <p className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500">
-                      Practice Example (Not Your Graded Problem)
+                      {lesson.used_current_question
+                        ? "Teaching Your Exact Question (We'll load a fresh one next!)"
+                        : "Practice Example (Not Your Graded Problem)"}
                     </p>
                     <p className="mt-1 text-base font-bold text-slate-900">
                       {lesson.twin.prompt}
@@ -420,14 +443,16 @@ export function TeachMeSheet({
                         if (lesson.stepped_down) {
                           onStepDownPractice(lesson.target_node, lesson.original_node);
                         } else {
-                          onFinish(lesson.target_node.id);
+                          onFinish(lesson.target_node.id, Boolean(lesson.must_swap_after));
                         }
                       }}
                       className="min-h-12 w-full rounded-xl bg-emerald-600 px-5 text-base font-bold text-white hover:bg-emerald-700"
                     >
-                      {lesson.stepped_down
-                        ? `Practice ${lesson.target_node.title} →`
-                        : "I'm Ready — Try It Myself! →"}
+                      {lesson.used_current_question
+                        ? "Got It — Give Me the Next Question →"
+                        : lesson.stepped_down
+                          ? `Practice ${lesson.target_node.title} →`
+                          : "I'm Ready — Try It Myself! →"}
                     </button>
                   )}
                 </div>

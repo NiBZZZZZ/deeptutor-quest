@@ -191,6 +191,7 @@ export default function PlayPage() {
   const [showStudio, setShowStudio] = useState(false);
   const [showTrophies, setShowTrophies] = useState(false);
   const [showTeachMe, setShowTeachMe] = useState(false);
+  const [teachMeUseCurrent, setTeachMeUseCurrent] = useState(false);
   const [dismissedLessonNodes, setDismissedLessonNodes] = useState<string[]>([]);
   const [returnToNodeBreadcrumb, setReturnToNodeBreadcrumb] = useState<{
     id: string;
@@ -1794,7 +1795,10 @@ export default function PlayPage() {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowTeachMe(true)}
+                      onClick={() => {
+                        setTeachMeUseCurrent(false);
+                        setShowTeachMe(true);
+                      }}
                       className="min-h-10 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
                     >
                       Start 1-Min Lesson
@@ -2080,13 +2084,28 @@ export default function PlayPage() {
                     {submitting ? "Checking..." : "Submit"}
                   </button>
                   {!isBossAttempt && !gauntletActive && activeMode !== "teach_rookie" && (
-                    <button
-                      type="button"
-                      onClick={() => setShowTeachMe(true)}
-                      className="min-h-12 rounded-xl border border-indigo-300 bg-indigo-50 px-4 text-sm font-bold text-indigo-800 hover:bg-indigo-100"
-                    >
-                      {lexicon.teachMeLabel}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTeachMeUseCurrent(false);
+                          setShowTeachMe(true);
+                        }}
+                        className="min-h-12 rounded-xl border border-indigo-300 bg-indigo-50 px-4 text-sm font-bold text-indigo-800 hover:bg-indigo-100"
+                      >
+                        {lexicon.teachMeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTeachMeUseCurrent(true);
+                          setShowTeachMe(true);
+                        }}
+                        className="min-h-12 rounded-xl border border-amber-300 bg-amber-50 px-4 text-sm font-bold text-amber-900 hover:bg-amber-100"
+                      >
+                        Teach Me This Question
+                      </button>
+                    </>
                   )}
                   {activeCard.track === "A" && !isBossAttempt && !gauntletActive && activeMode !== "teach_rookie" && (
                     <button
@@ -2268,17 +2287,29 @@ export default function PlayPage() {
           activeCardSeed={activeCard.card_seed}
           sessionId={sessionId}
           autoReadAloud={autoReadAloud}
-          onClose={() => setShowTeachMe(false)}
+          initialUseCurrentQuestion={teachMeUseCurrent}
+          onClose={(mustSwap) => {
+            setShowTeachMe(false);
+            setTeachMeUseCurrent(false);
+            if (mustSwap) {
+              void loadCard(activeCard.node.id, {
+                prevSeed: activeCard.card_seed,
+                forceSwap: true,
+              });
+            }
+          }}
           onStepDownPractice={(prereqNode, originalNode) => {
             setShowTeachMe(false);
+            setTeachMeUseCurrent(false);
             setDismissedLessonNodes((prev) =>
               prev.includes(originalNode.id) ? prev : [...prev, originalNode.id],
             );
             setReturnToNodeBreadcrumb(originalNode);
             void loadCard(prereqNode.id);
           }}
-          onFinish={(lessonNodeId) => {
+          onFinish={(lessonNodeId, mustSwap) => {
             setShowTeachMe(false);
+            setTeachMeUseCurrent(false);
             setDismissedLessonNodes((prev) =>
               prev.includes(lessonNodeId) ? prev : [...prev, lessonNodeId],
             );
@@ -2287,8 +2318,8 @@ export default function PlayPage() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ action: "complete", node_id: lessonNodeId }),
             }).catch(() => {});
-            // A2: fresh problem for finite-choice cards; keep exact unspoiled problem for open/typed cards
-            if (isFiniteChoiceCard(activeCard, steelmanCleared)) {
+            // Swap immediately when the exact question was taught, or for finite-choice cards
+            if (mustSwap || isFiniteChoiceCard(activeCard, steelmanCleared)) {
               void loadCard(activeCard.node.id, {
                 prevSeed: activeCard.card_seed,
                 forceSwap: true,

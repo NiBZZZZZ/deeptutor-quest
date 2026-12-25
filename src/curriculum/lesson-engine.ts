@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { resolveTrackBCard } from "@/curriculum/card-resolver";
 import { fingerprintTrackACard } from "@/curriculum/fingerprint";
 import { createRng, randInt } from "@/curriculum/generators/prng";
 import {
@@ -236,6 +237,141 @@ export function buildDeterministicTwinExample(params: {
     title: twin.title,
     passage: twin.passage,
     prompt: twin.prompt,
+    steps: [
+      "Step 1 (Claim): Answer the prompt clearly in your own words.",
+      "Step 2 (Because): Explain the logical reason connecting your claim to the passage.",
+      `Step 3 (Clue): What strong graders look for here — ${rubricNote}`,
+    ],
+    final_answer: "Claim + Reason + Specific Text Clue",
+    micro_check: {
+      prompt: "What makes a winning answer for this kind of question?",
+      choices,
+      correct_index: Math.max(
+        0,
+        choices.indexOf("State a clear claim + reason + specific clue from the text"),
+      ),
+      explanation: rubricNote,
+    },
+  };
+}
+
+/**
+ * Builds a worked example directly on the exact active card so students can
+ * choose "Teach me this question as an example" and then skip to a fresh one.
+ */
+export async function buildExactCardWorkedExample(params: {
+  node: SkillNode;
+  activeCardSeed: string;
+  tier?: 1 | 2 | 3;
+  pool: Pool | null;
+}): Promise<TwinWorkedExample | null> {
+  const { node, activeCardSeed, tier = 1, pool } = params;
+  if (!activeCardSeed) return null;
+
+  if (node.track === "A") {
+    const gen = getTrackAGenerator(node.id);
+    if (!gen) return null;
+
+    let card;
+    try {
+      card = gen(activeCardSeed, tier);
+    } catch {
+      return null;
+    }
+
+    const rng = createRng(card.card_seed);
+    const widget = sanitizePublicWidget(card.widget);
+    const rawChoices =
+      "choices" in widget && Array.isArray(widget.choices) && widget.choices.length >= 2
+        ? widget.choices.map(String)
+        : null;
+
+    let choices: string[];
+    if (rawChoices && rawChoices.includes(card.answer.value)) {
+      choices = shuffleWithRng(rawChoices.slice(0, 4), rng);
+      if (!choices.includes(card.answer.value)) {
+        choices[0] = card.answer.value;
+      }
+    } else {
+      const distractors = buildNumericDistractors(card.answer.value, rng);
+      choices = shuffleWithRng([card.answer.value, ...distractors], rng);
+    }
+
+    const correctIndex = Math.max(0, choices.indexOf(card.answer.value));
+    const steps =
+      card.walkthrough_steps && card.walkthrough_steps.length > 0
+        ? card.walkthrough_steps
+        : [
+            card.static_hints.default,
+            `Putting it together gives the final result: ${card.answer.value}.`,
+          ];
+
+    return {
+      track: "A",
+      card_seed: card.card_seed,
+      prompt: card.prompt,
+      widget,
+      steps,
+      final_answer: card.answer.value,
+      micro_check: {
+        prompt: "Using the steps above on this question, what final answer do we get?",
+        choices,
+        correct_index: correctIndex,
+        explanation: steps[steps.length - 1] ?? `The answer is ${card.answer.value}.`,
+      },
+    };
+  }
+
+  // Track B: resolve exact active card (registry or generated_cards)
+  const resolved = await resolveTrackBCard(pool, node.id, activeCardSeed);
+  if (resolved.status !== "ok") return null;
+  const card = resolved.card;
+
+  const rng = createRng(`teach:${card.card_seed}`);
+  if (card.correct_sentence_index !== undefined && card.sentences.length >= 2) {
+    const correctText = card.sentences[card.correct_sentence_index];
+    const distractors = card.sentences.filter((_, i) => i !== card.correct_sentence_index);
+    const picked = shuffleWithRng(distractors, rng).slice(0, 2);
+    const choices = shuffleWithRng([correctText, ...picked], rng);
+    return {
+      track: "B",
+      card_seed: card.card_seed,
+      title: card.title,
+      passage: card.passage,
+      prompt: card.prompt,
+      steps: [
+        "First, read the question carefully to see what exact clue or flaw it asks for.",
+        "Scan each sentence and test whether it directly proves or matches the question.",
+        `Best match: "${correctText}" — ${card.why_clue ?? "it gives direct evidence from the text."}`,
+      ],
+      final_answer: correctText,
+      micro_check: {
+        prompt: "Which sentence best answers this question?",
+        choices,
+        correct_index: Math.max(0, choices.indexOf(correctText)),
+        explanation: card.why_clue ?? "This sentence directly supports the answer.",
+      },
+    };
+  }
+
+  const rubricNote =
+    card.rubric_digest ??
+    card.why_clue ??
+    "A strong answer states a clear claim, explains why, and points to a specific detail.";
+  const choices = shuffleWithRng(
+    [
+      "State a clear claim + reason + specific clue from the text",
+      "Write one vague word without explaining why",
+      "Copy a random sentence without answering the prompt",
+    ],
+    rng,
+  );
+  return {
+    track: "B",
+    card_seed: card.card_seed,
+    title: card.title,
+    passage: card.passage,
+    prompt: card.prompt,
     steps: [
       "Step 1 (Claim): Answer the prompt clearly in your own words.",
       "Step 2 (Because): Explain the logical reason connecting your claim to the passage.",
