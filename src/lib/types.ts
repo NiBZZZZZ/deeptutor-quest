@@ -97,6 +97,7 @@ export interface SkillNode {
   track: "A" | "B";
   rung: 1 | 2 | 3;
   prerequisite_ids: string[];
+  foundation_ids?: string[];
   difficulty_band: number;
   evaluator_type: "deterministic" | "rubric";
   min_operand: number | null;

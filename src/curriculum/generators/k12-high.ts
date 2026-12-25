@@ -57,7 +57,7 @@ export function generateQuadraticsSystems(
         { x: r2, y: 0, label: `(${r2}, 0)` },
       ],
       static_curves: [
-        { expr: `y = x^2${bTerm.replace("−", "-")}${cTerm.replace("−", "-")}`, label: "Parabola" },
+        { expr: `x^2${bTerm.replace(/[−–—]/g, "-")}${cTerm.replace(/[−–—]/g, "-")}`, label: "Parabola" },
       ],
       prompt: `Factor into (x − a)(x − b) = 0 or read the crossings on the x-axis.`,
     },
@@ -67,13 +67,13 @@ export function generateQuadraticsSystems(
     },
     vocab_hints: ["quadratic", "root", "x-intercept", "factor"],
     static_hints: {
-      unfactored_form: `Find two numbers that multiply to ${prod} and add to ${sum}.`,
+      unfactored_form: `Find two numbers p and q that multiply to ${prod} and add to ${-sum} (the coefficient of x).`,
       missing_solution: `There are two roots (${r1} and ${r2}). Check which value the question asks for.`,
-      default: `Factor x²${bTerm}${cTerm} = ${fmtFactor(r1)}${fmtFactor(r2)} = 0.`,
+      default: `Set y = 0 and factor x²${bTerm}${cTerm} = 0 into two binomials.`,
     },
     walkthrough_steps: [
-      `Look for two numbers with product ${prod} and sum ${sum}: ${r1} and ${r2}.`,
-      `Write in factored form: ${fmtFactor(r1)}${fmtFactor(r2)} = 0, so x = ${r1} or x = ${r2}.`,
+      `Find two numbers p and q that multiply to c = ${prod} and add to b = ${-sum}: ${-r1} and ${-r2}.`,
+      `Write in factored form: ${fmtFactor(r1)}${fmtFactor(r2)} = 0. Set each factor to 0 → x = ${r1} or x = ${r2}.`,
       `The ${targetMode === "sum" ? "sum of the roots" : `${targetMode} root`} is ${answerVal}.`,
     ],
   };

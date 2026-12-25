@@ -122,7 +122,7 @@ export function generateLinearFunctionsSlope(
         { x: x1, y: y1, label: `(${x1}, ${y1})` },
         { x: x2, y: y2, label: `(${x2}, ${y2})` },
       ],
-      static_curves: [{ expr: `y = ${expr}`, label: `Line` }],
+      static_curves: [{ expr: expr.replace(/[−–—]/g, "-"), label: "Line" }],
       prompt: askSlope ? "Compute rise / run between the two labeled points." : "Read the y-value where the line crosses x = 0.",
     },
     answer: {

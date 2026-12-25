@@ -197,3 +197,78 @@ export async function callGeminiCardVerifier(params: {
     model,
   };
 }
+
+export async function callGeminiLessonBlueprint(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}): Promise<{
+  rawText: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+}> {
+  const ai = getClient();
+  const model = getCoachModel();
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: params.userPrompt,
+      config: {
+        systemInstruction: params.systemPrompt,
+        maxOutputTokens: 350,
+        temperature: 0.3,
+        responseMimeType: "application/json",
+      },
+    }),
+    params.timeoutMs ?? 6_000,
+  );
+
+  return {
+    rawText: response.text ?? "",
+    inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
+    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+    model,
+  };
+}
+
+export async function callGeminiLessonQa(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}): Promise<{ data: CoachTurnResult; inputTokens: number; outputTokens: number }> {
+  const ai = getClient();
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model: getCoachModel(),
+      contents: params.userPrompt,
+      config: {
+        systemInstruction: params.systemPrompt,
+        maxOutputTokens: 200,
+        temperature: 0.3,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            intent: {
+              type: Type.STRING,
+              enum: ["on_task", "off_topic", "give_me_answer"],
+            },
+            reply: { type: Type.STRING },
+          },
+          required: ["intent", "reply"],
+        },
+      },
+    }),
+    params.timeoutMs ?? 8_000,
+  );
+
+  const rawText = response.text ?? "";
+  const parsed = CoachTurnResultSchema.parse(JSON.parse(rawText));
+
+  return {
+    data: parsed,
+    inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
+    outputTokens: response.usageMetadata?.candidatesTokenCount ?? 0,
+  };
+}

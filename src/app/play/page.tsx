@@ -11,6 +11,7 @@ import { TrophyCaseModal } from "@/components/TrophyCaseModal";
 import { RubricChecklist } from "@/components/track-b/RubricChecklist";
 import { ScaffoldedResponse } from "@/components/track-b/ScaffoldedResponse";
 import { PushToTalkInput } from "@/components/voice/PushToTalkInput";
+import { TeachMeSheet } from "@/components/lesson/TeachMeSheet";
 import { ReadAloudButton } from "@/components/voice/ReadAloudButton";
 import { ScratchpadCanvas } from "@/components/widgets/ScratchpadCanvas";
 import { TrackAWidgetRenderer } from "@/components/widgets/TrackAWidgetRenderer";
@@ -20,6 +21,7 @@ import { SKIN_LEXICON, THEMES } from "@/curriculum/themes";
 import { buildCardReadAloudText } from "@/lib/read-aloud-text";
 import {
   getExtraWrittenWidgetPrompt,
+  isFiniteChoiceCard,
   widgetHasDedicatedInput,
   widgetIsTapOnly,
 } from "@/lib/widget-helpers";
@@ -62,6 +64,7 @@ interface ActiveCardResponse {
   recommended_reason?: string;
   boss_shield_index?: 1 | 2 | 3;
   is_fresh_ai?: boolean;
+  should_offer_lesson?: boolean;
   anti_guess_policy?: "choice_reveal" | "retry" | "standard";
   streak_target?: number;
   min_think_ms?: number;
@@ -187,6 +190,12 @@ export default function PlayPage() {
   // Studio, Trophy Case, Story Campaign & Blind Gauntlet
   const [showStudio, setShowStudio] = useState(false);
   const [showTrophies, setShowTrophies] = useState(false);
+  const [showTeachMe, setShowTeachMe] = useState(false);
+  const [dismissedLessonNodes, setDismissedLessonNodes] = useState<string[]>([]);
+  const [returnToNodeBreadcrumb, setReturnToNodeBreadcrumb] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [campaignData, setCampaignData] = useState<{
     campaign: {
       id: string;
@@ -1147,6 +1156,7 @@ export default function PlayPage() {
         showPlacement ||
         showStudio ||
         showTrophies ||
+        showTeachMe ||
         wrapped ||
         submitting ||
         Boolean(gauntletSummary)
@@ -1749,6 +1759,72 @@ export default function PlayPage() {
               </div>
             )}
 
+            {returnToNodeBreadcrumb && (
+              <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs font-semibold text-indigo-900">
+                <span>Foundation warm-up for <strong>{returnToNodeBreadcrumb.title}</strong></span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = returnToNodeBreadcrumb.id;
+                    setReturnToNodeBreadcrumb(null);
+                    void loadCard(target);
+                  }}
+                  className="font-bold underline hover:text-indigo-950"
+                >
+                  ← Back to {returnToNodeBreadcrumb.title}
+                </button>
+              </div>
+            )}
+
+            {activeCard.should_offer_lesson &&
+              !dismissedLessonNodes.includes(activeCard.node.id) &&
+              !solved &&
+              !walkthrough &&
+              !isBossAttempt &&
+              !gauntletActive && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
+                      Brand-New Skill
+                    </p>
+                    <p className="text-sm font-bold text-slate-900">
+                      Want a quick 1-minute lesson on {activeCard.node.title} first?
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowTeachMe(true)}
+                      className="min-h-10 rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      Start 1-Min Lesson
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissedLessonNodes((prev) =>
+                          prev.includes(activeCard.node.id)
+                            ? prev
+                            : [...prev, activeCard.node.id],
+                        );
+                        void fetch("/api/tutor/lesson", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            action: "complete",
+                            node_id: activeCard.node.id,
+                            skipped: true,
+                          }),
+                        }).catch(() => {});
+                      }}
+                      className="min-h-10 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Jump Right In
+                    </button>
+                  </div>
+                </div>
+              )}
+
             <div className="space-y-2 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
@@ -2003,6 +2079,15 @@ export default function PlayPage() {
                   >
                     {submitting ? "Checking..." : "Submit"}
                   </button>
+                  {!isBossAttempt && !gauntletActive && activeMode !== "teach_rookie" && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTeachMe(true)}
+                      className="min-h-12 rounded-xl border border-indigo-300 bg-indigo-50 px-4 text-sm font-bold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      {lexicon.teachMeLabel}
+                    </button>
+                  )}
                   {activeCard.track === "A" && !isBossAttempt && !gauntletActive && activeMode !== "teach_rookie" && (
                     <button
                       type="button"
@@ -2175,6 +2260,42 @@ export default function PlayPage() {
             )}
           </section>
         )
+      )}
+
+      {showTeachMe && activeCard && (
+        <TeachMeSheet
+          nodeId={activeCard.node.id}
+          activeCardSeed={activeCard.card_seed}
+          sessionId={sessionId}
+          autoReadAloud={autoReadAloud}
+          onClose={() => setShowTeachMe(false)}
+          onStepDownPractice={(prereqNode, originalNode) => {
+            setShowTeachMe(false);
+            setDismissedLessonNodes((prev) =>
+              prev.includes(originalNode.id) ? prev : [...prev, originalNode.id],
+            );
+            setReturnToNodeBreadcrumb(originalNode);
+            void loadCard(prereqNode.id);
+          }}
+          onFinish={(lessonNodeId) => {
+            setShowTeachMe(false);
+            setDismissedLessonNodes((prev) =>
+              prev.includes(lessonNodeId) ? prev : [...prev, lessonNodeId],
+            );
+            void fetch("/api/tutor/lesson", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "complete", node_id: lessonNodeId }),
+            }).catch(() => {});
+            // A2: fresh problem for finite-choice cards; keep exact unspoiled problem for open/typed cards
+            if (isFiniteChoiceCard(activeCard, steelmanCleared)) {
+              void loadCard(activeCard.node.id, {
+                prevSeed: activeCard.card_seed,
+                forceSwap: true,
+              });
+            }
+          }}
+        />
       )}
 
       {showStudio && (

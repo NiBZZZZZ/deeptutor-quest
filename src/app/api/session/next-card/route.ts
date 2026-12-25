@@ -391,6 +391,33 @@ async function handleNextCard(req: NextRequest) {
         isBossAttempt: Boolean(bossShield),
       });
 
+      let shouldOfferLesson = false;
+      if (!isBoss && !bossShield && !isGauntletMode && !isRookieMode) {
+        if (isDevMemoryMode()) {
+          shouldOfferLesson = !getDevStore().progress.has(node.id);
+        } else {
+          try {
+            const pool = getPool();
+            const [mRes, lRes] = await Promise.all([
+              pool.query<{ cnt: string }>(
+                `SELECT COUNT(*)::text AS cnt FROM mastery_evidence WHERE child_id = $1 AND node_id = $2`,
+                [childId, node.id],
+              ),
+              pool.query<{ cnt: string }>(
+                `SELECT COUNT(*)::text AS cnt FROM lesson_events
+                 WHERE child_id = $1 AND node_id = $2 AND event_type IN ('completed', 'skipped')`,
+                [childId, node.id],
+              ),
+            ]);
+            shouldOfferLesson =
+              Number(mRes.rows[0]?.cnt ?? 0) === 0 &&
+              Number(lRes.rows[0]?.cnt ?? 0) === 0;
+          } catch {
+            shouldOfferLesson = false;
+          }
+        }
+      }
+
       return NextResponse.json({
         track: "A",
         ...(recommended?.mode === "recharge" ? { card_mode: "recharge" } : {}),
@@ -400,6 +427,7 @@ async function handleNextCard(req: NextRequest) {
         widget: sanitizePublicWidget(generated.widget),
         vocab_hints: generated.vocab_hints,
         is_fresh_ai: false,
+        should_offer_lesson: shouldOfferLesson,
         anti_guess_policy: policy.policy,
         streak_target: policy.streakTarget,
         min_think_ms: policy.minThinkMs,

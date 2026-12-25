@@ -174,6 +174,7 @@ export const SKIN_LEXICON: Record<
     skeletonLoading: string;
     streakResetNote: string;
     rushTapNote: string;
+    teachMeLabel: string;
   }
 > = {
   early_reader: {
@@ -189,6 +190,7 @@ export const SKIN_LEXICON: Record<
     skeletonLoading: "✨ Making a brand-new story...",
     streakResetNote: "Fresh start! 3 stars in a row unlocks the Star Challenge.",
     rushTapNote: "Pause and read one clue first — you've got this!",
+    teachMeLabel: "📖 Show Me How",
   },
   explorer: {
     mapTitle: "Quest Map",
@@ -203,6 +205,7 @@ export const SKIN_LEXICON: Record<
     skeletonLoading: "✨ Crafting a fresh quest...",
     streakResetNote: "Streak reset (0/3) — next fresh card starts a new run.",
     rushTapNote: "Quick tap! Take a moment to check the clue next time.",
+    teachMeLabel: "💡 Teach Me This",
   },
   studio: {
     mapTitle: "Skill Graph",
@@ -217,5 +220,6 @@ export const SKIN_LEXICON: Record<
     skeletonLoading: "Generating a new problem...",
     streakResetNote: "Mastery streak reset (0/3).",
     rushTapNote: "Submitted quickly — verify key details before locking in.",
+    teachMeLabel: "Learn Concept",
   },
 };

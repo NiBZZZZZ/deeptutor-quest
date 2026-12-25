@@ -210,7 +210,11 @@ export function CoordinatePlotterWidget({
   const curvePaths = useMemo(() => {
     const samples = 120;
     return static_curves.map((curve, idx) => {
-      const parsed = parseMathExpr(curve.expr);
+      const cleanedExpr = curve.expr
+        .replace(/^\s*(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, "")
+        .replace(/[−–—]/g, "-")
+        .trim();
+      const parsed = parseMathExpr(cleanedExpr);
       if (!parsed.ok) {
         return { d: "", label: curve.label, color: curve.color ?? DEFAULT_CURVE_COLORS[idx % DEFAULT_CURVE_COLORS.length] };
       }
@@ -253,6 +257,11 @@ export function CoordinatePlotterWidget({
           role="img"
           aria-label="Coordinate plane"
         >
+          <defs>
+            <clipPath id="dt-plot-clip">
+              <rect x={pad} y={pad} width={width - 2 * pad} height={height - 2 * pad} />
+            </clipPath>
+          </defs>
           {/* Grid lines */}
           {xTicks.map((x) => (
             <line
@@ -330,18 +339,20 @@ export function CoordinatePlotterWidget({
             ))}
 
           {/* Curves */}
-          {curvePaths.map(
-            (curve, idx) =>
-              curve.d && (
-                <path
-                  key={`c-${idx}`}
-                  d={curve.d}
-                  fill="none"
-                  stroke={curve.color}
-                  strokeWidth="2.25"
-                />
-              ),
-          )}
+          <g clipPath="url(#dt-plot-clip)">
+            {curvePaths.map(
+              (curve, idx) =>
+                curve.d && (
+                  <path
+                    key={`c-${idx}`}
+                    d={curve.d}
+                    fill="none"
+                    stroke={curve.color}
+                    strokeWidth="2.25"
+                  />
+                ),
+            )}
+          </g>
 
           {/* Points */}
           {static_points.map((pt, idx) => {
